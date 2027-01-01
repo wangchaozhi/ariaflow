@@ -30,6 +30,10 @@ class AppController : public QObject {
     Q_PROPERTY(bool engineStopped READ engineStopped NOTIFY stateChanged)
     Q_PROPERTY(bool engineInstalling READ engineInstalling NOTIFY engineInstallChanged)
     Q_PROPERTY(QString engineInstallStatus READ engineInstallStatus NOTIFY engineInstallChanged)
+    Q_PROPERTY(bool previewLoading READ previewLoading NOTIFY previewChanged)
+    Q_PROPERTY(QString previewName READ previewName NOTIFY previewChanged)
+    Q_PROPERTY(QVariantList previewFiles READ previewFiles NOTIFY previewChanged)
+    Q_PROPERTY(QString previewError READ previewError NOTIFY previewChanged)
 public:
     explicit AppController(QObject *parent = nullptr);
 
@@ -51,10 +55,19 @@ public:
     bool engineStopped() const;
     bool engineInstalling() const { return m_installer.isInstalling(); }
     QString engineInstallStatus() const { return m_engineInstallStatus; }
+    bool previewLoading() const { return m_previewLoading; }
+    QString previewName() const { return m_previewName; }
+    QVariantList previewFiles() const { return m_previewFiles; }
+    QString previewError() const { return m_previewError; }
 
     Q_INVOKABLE void initialize();
     Q_INVOKABLE void installLocalEngine();
     Q_INVOKABLE void startLocalEngine();
+    Q_INVOKABLE void parseTorrentFile(const QUrl &fileUrl);
+    Q_INVOKABLE void startMagnetPreview(const QString &magnetUri);
+    Q_INVOKABLE void cancelPreview();
+    Q_INVOKABLE void clearPreview();
+    Q_INVOKABLE void submitPreviewDownload(const QString &dir, const QVariantList &selectedIndices);
     Q_INVOKABLE void switchToLocalNode();
     Q_INVOKABLE void switchToRemoteNode(const QString &url, const QString &secret);
     Q_INVOKABLE void setProxyConfig(const QString &mode, const QString &manualUrl);
@@ -75,10 +88,12 @@ signals:
     void speedChanged();
     void proxyChanged();
     void engineInstallChanged();
+    void previewChanged();
     void toastMessage(const QString &message);
 
 private:
     void resolveAndApplyProxy(bool notifyUser);
+    void loadPreviewFromBytes(const QByteArray &torrentBytes);
     TaskListModel m_taskModel;
     Aria2RpcClient m_rpc;
     Aria2ProcessManager m_processManager;
@@ -98,4 +113,10 @@ private:
     QString m_effectiveProxyUrl;
     QString m_proxyStatusSummary;
     QString m_engineInstallStatus;
+
+    bool m_previewLoading = false;
+    QByteArray m_previewTorrentBytes;
+    QString m_previewName;
+    QVariantList m_previewFiles;
+    QString m_previewError;
 };

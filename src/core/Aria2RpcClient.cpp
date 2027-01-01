@@ -1,12 +1,29 @@
 #include "Aria2RpcClient.h"
 
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 
 Aria2RpcClient::Aria2RpcClient(QObject *parent)
-    : QObject(parent) {}
+    : QObject(parent) {
+    m_previewTimer.setInterval(800);
+    connect(&m_previewTimer, &QTimer::timeout, this, [this]() {
+        if (m_previewGid.isEmpty()) {
+            m_previewTimer.stop();
+            return;
+        }
+        ++m_previewTicks;
+        if (m_previewTicks > 60) {
+            cancelMagnetResolve();
+            emit magnetMetadataFailed(QStringLiteral("解析磁力元数据超时（48 秒），请确认该资源有活跃做种者"));
+            return;
+        }
+        sendRequest(QStringLiteral("aria2.tellStatus"), QJsonArray{m_previewGid}, QStringLiteral("previewStatus"));
+    });
+}
 
 void Aria2RpcClient::setEndpoint(const QUrl &url, const QString &secret) {
     m_endpoint = url;
@@ -102,6 +119,63 @@ void Aria2RpcClient::selectFiles(const QString &gid, const QList<int> &fileIndic
     sendRequest(QStringLiteral("aria2.changeOption"), QJsonArray{gid, options}, QStringLiteral("selectFiles"));
 }
 
+void Aria2RpcClient::addTorrent(const QByteArray &torrentBytes, const QString &dir, const QList<int> &fileIndices) {
+    if (torrentBytes.isEmpty()) {
+        return;
+    }
+    QJsonObject options;
+    if (!dir.trimmed().isEmpty()) {
+        options.insert(QStringLiteral("dir"), dir.trimmed());
+    }
+    if (!fileIndices.isEmpty()) {
+        QStringList indexStrings;
+        indexStrings.reserve(fileIndices.size());
+        for (int idx : fileIndices) {
+            if (idx > 0) {
+                indexStrings.append(QString::number(idx));
+            }
+        }
+        if (!indexStrings.isEmpty()) {
+            options.insert(QStringLiteral("select-file"), indexStrings.join(QLatin1Char(',')));
+        }
+    }
+    QJsonArray params;
+    params.append(QString::fromLatin1(torrentBytes.toBase64()));
+    params.append(QJsonArray{});
+    params.append(options);
+    sendRequest(QStringLiteral("aria2.addTorrent"), params, QStringLiteral("addTorrent"));
+}
+
+void Aria2RpcClient::resolveMagnetMetadata(const QString &magnetUri, const QString &metaDir) {
+    cancelMagnetResolve();
+    if (magnetUri.trimmed().isEmpty()) {
+        return;
+    }
+    QDir().mkpath(metaDir);
+    m_previewMetaDir = metaDir;
+    m_previewTicks = 0;
+
+    QJsonObject options;
+    options.insert(QStringLiteral("dir"), metaDir);
+    options.insert(QStringLiteral("bt-metadata-only"), QStringLiteral("true"));
+    options.insert(QStringLiteral("bt-save-metadata"), QStringLiteral("true"));
+
+    QJsonArray params;
+    params.append(QJsonArray{magnetUri.trimmed()});
+    params.append(options);
+    sendRequest(QStringLiteral("aria2.addUri"), params, QStringLiteral("previewAddUri"));
+}
+
+void Aria2RpcClient::cancelMagnetResolve() {
+    m_previewTimer.stop();
+    if (!m_previewGid.isEmpty()) {
+        const QString gid = m_previewGid;
+        m_previewGid.clear();
+        sendRequest(QStringLiteral("aria2.forceRemove"), QJsonArray{gid}, QStringLiteral("previewCleanup"));
+        sendRequest(QStringLiteral("aria2.removeDownloadResult"), QJsonArray{gid}, QStringLiteral("previewCleanup"));
+    }
+}
+
 void Aria2RpcClient::sendRequest(const QString &method, const QJsonArray &params, const QString &tag) {
     if (!m_endpoint.isValid() || m_endpoint.isEmpty()) {
         return;
@@ -153,6 +227,48 @@ void Aria2RpcClient::sendRequest(const QString &method, const QJsonArray &params
         }
 
         const QJsonValue result = root.value(QStringLiteral("result"));
+        if (tag == QStringLiteral("previewCleanup")) {
+            return;
+        }
+        if (tag == QStringLiteral("previewAddUri")) {
+            m_previewGid = result.toString();
+            if (!m_previewGid.isEmpty()) {
+                m_previewTimer.start();
+            } else {
+                emit magnetMetadataFailed(QStringLiteral("提交磁力解析失败"));
+            }
+            return;
+        }
+        if (tag == QStringLiteral("previewStatus")) {
+            const QJsonObject obj = result.toObject();
+            const QString st = obj.value(QStringLiteral("status")).toString();
+            if (st == QStringLiteral("complete")) {
+                const QString infoHash = obj.value(QStringLiteral("infoHash")).toString();
+                const QString gid = m_previewGid;
+                m_previewTimer.stop();
+                m_previewGid.clear();
+                sendRequest(QStringLiteral("aria2.removeDownloadResult"), QJsonArray{gid}, QStringLiteral("previewCleanup"));
+
+                QString torrentPath = m_previewMetaDir + QLatin1Char('/') + infoHash.toLower() + QStringLiteral(".torrent");
+                if (!QFileInfo::exists(torrentPath)) {
+                    torrentPath = m_previewMetaDir + QLatin1Char('/') + infoHash.toUpper() + QStringLiteral(".torrent");
+                }
+                QFile f(torrentPath);
+                if (f.open(QIODevice::ReadOnly)) {
+                    const QByteArray bytes = f.readAll();
+                    f.close();
+                    QFile::remove(torrentPath);
+                    emit magnetMetadataReady(bytes);
+                } else {
+                    emit magnetMetadataFailed(QStringLiteral("元数据已拉取，但未找到本地 .torrent 文件（远程节点暂不支持本地读取元数据文件）"));
+                }
+            } else if (st == QStringLiteral("error") || st == QStringLiteral("removed")) {
+                const QString errMsg = obj.value(QStringLiteral("errorMessage")).toString();
+                cancelMagnetResolve();
+                emit magnetMetadataFailed(errMsg.isEmpty() ? QStringLiteral("磁力解析失败") : errMsg);
+            }
+            return;
+        }
         if (tag == QStringLiteral("globalStat")) {
             const QJsonObject obj = result.toObject();
             emit globalStatUpdated(
@@ -264,8 +380,16 @@ DownloadTask Aria2RpcClient::parseTask(const QJsonObject &obj) const {
 void Aria2RpcClient::emitMergedTasks() {
     QList<DownloadTask> all;
     all.reserve(m_activeTasks.size() + m_waitingTasks.size() + m_stoppedTasks.size());
-    all.append(m_activeTasks);
-    all.append(m_waitingTasks);
-    all.append(m_stoppedTasks);
+    auto appendFiltered = [&](const QList<DownloadTask> &src) {
+        for (const DownloadTask &t : src) {
+            if (!m_previewGid.isEmpty() && t.gid == m_previewGid) {
+                continue;
+            }
+            all.append(t);
+        }
+    };
+    appendFiltered(m_activeTasks);
+    appendFiltered(m_waitingTasks);
+    appendFiltered(m_stoppedTasks);
     emit tasksUpdated(all);
 }

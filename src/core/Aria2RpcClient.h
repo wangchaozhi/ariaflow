@@ -1,11 +1,13 @@
 #pragma once
 
-#include <QObject>
-#include <QNetworkAccessManager>
+#include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QNetworkAccessManager>
+#include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QUrl>
 
 #include "DownloadTask.h"
@@ -29,6 +31,9 @@ public:
     void setGlobalProxy(const QString &proxyUrl);
     void setBtTrackers(const QString &trackers);
     void selectFiles(const QString &gid, const QList<int> &fileIndices);
+    void addTorrent(const QByteArray &torrentBytes, const QString &dir, const QList<int> &fileIndices);
+    void resolveMagnetMetadata(const QString &magnetUri, const QString &metaDir);
+    void cancelMagnetResolve();
 
 signals:
     void connectionStateChanged(bool connected, const QString &message);
@@ -36,6 +41,8 @@ signals:
     void tasksUpdated(const QList<DownloadTask> &tasks);
     void rpcError(const QString &message);
     void actionSucceeded(const QString &message);
+    void magnetMetadataReady(const QByteArray &torrentBytes);
+    void magnetMetadataFailed(const QString &message);
 
 private:
     void sendRequest(const QString &method, const QJsonArray &params, const QString &tag);
@@ -51,4 +58,9 @@ private:
     QList<DownloadTask> m_activeTasks;
     QList<DownloadTask> m_waitingTasks;
     QList<DownloadTask> m_stoppedTasks;
+
+    QString m_previewGid;
+    QString m_previewMetaDir;
+    QTimer m_previewTimer;
+    int m_previewTicks = 0;
 };

@@ -1,6 +1,8 @@
 #include "AppController.h"
 #include "SystemProxyHelper.h"
+#include "TorrentParser.h"
 
+#include <QFile>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
@@ -41,11 +43,22 @@ AppController::AppController(QObject *parent)
     });
 
     connect(&m_rpc, &Aria2RpcClient::actionSucceeded, this, [this](const QString &tag) {
-        if (tag == QStringLiteral("addUri")) {
+        if (tag == QStringLiteral("addUri") || tag == QStringLiteral("addTorrent")) {
             emit toastMessage(QStringLiteral("已提交下载任务到 aria2"));
         } else if (tag == QStringLiteral("selectFiles")) {
             emit toastMessage(QStringLiteral("已更新 BT 文件选择，立即生效"));
         }
+    });
+
+    connect(&m_rpc, &Aria2RpcClient::magnetMetadataReady, this, [this](const QByteArray &bytes) {
+        m_previewLoading = false;
+        loadPreviewFromBytes(bytes);
+    });
+
+    connect(&m_rpc, &Aria2RpcClient::magnetMetadataFailed, this, [this](const QString &msg) {
+        m_previewLoading = false;
+        m_previewError = msg;
+        emit previewChanged();
     });
 
     connect(&m_installer, &Aria2EngineInstaller::installingChanged, this, &AppController::engineInstallChanged);
@@ -103,6 +116,105 @@ void AppController::startLocalEngine() {
     m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl, m_trackerManager.cachedOrDefaultTrackers());
     m_rpc.refreshAll();
     emit stateChanged();
+}
+
+void AppController::loadPreviewFromBytes(const QByteArray &torrentBytes) {
+    m_previewTorrentBytes.clear();
+    m_previewName.clear();
+    m_previewFiles.clear();
+    m_previewError.clear();
+
+    const ParsedTorrent parsed = TorrentParser::parseBytes(torrentBytes);
+    if (!parsed.valid) {
+        m_previewError = parsed.errorMessage.isEmpty() ? QStringLiteral("解析种子失败") : parsed.errorMessage;
+        emit previewChanged();
+        return;
+    }
+
+    m_previewTorrentBytes = torrentBytes;
+    m_previewName = parsed.name;
+    for (const TaskFile &f : parsed.files) {
+        m_previewFiles.append(QVariantMap{
+            {QStringLiteral("index"), f.index},
+            {QStringLiteral("name"), f.name},
+            {QStringLiteral("path"), f.path},
+            {QStringLiteral("length"), f.length},
+            {QStringLiteral("selected"), true}
+        });
+    }
+    emit previewChanged();
+}
+
+void AppController::parseTorrentFile(const QUrl &fileUrl) {
+    cancelPreview();
+    const QString localPath = fileUrl.isLocalFile() ? fileUrl.toLocalFile() : fileUrl.toString();
+    QFile f(localPath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        m_previewError = QStringLiteral("无法打开种子文件");
+        emit previewChanged();
+        return;
+    }
+    loadPreviewFromBytes(f.readAll());
+}
+
+void AppController::startMagnetPreview(const QString &magnetUri) {
+    if (!m_rpcConnected) {
+        m_previewError = QStringLiteral("当前未连接到 aria2 RPC，请先启动本机引擎");
+        emit previewChanged();
+        return;
+    }
+    m_previewTorrentBytes.clear();
+    m_previewName.clear();
+    m_previewFiles.clear();
+    m_previewError.clear();
+    m_previewLoading = true;
+    emit previewChanged();
+
+    const QString metaDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + QStringLiteral("/ariaflow_meta");
+    m_rpc.resolveMagnetMetadata(magnetUri, metaDir);
+}
+
+void AppController::cancelPreview() {
+    m_rpc.cancelMagnetResolve();
+    if (m_previewLoading) {
+        m_previewLoading = false;
+        emit previewChanged();
+    }
+}
+
+void AppController::clearPreview() {
+    m_rpc.cancelMagnetResolve();
+    m_previewLoading = false;
+    m_previewTorrentBytes.clear();
+    m_previewName.clear();
+    m_previewFiles.clear();
+    m_previewError.clear();
+    emit previewChanged();
+}
+
+void AppController::submitPreviewDownload(const QString &dir, const QVariantList &selectedIndices) {
+    if (!m_rpcConnected) {
+        emit toastMessage(QStringLiteral("当前未连接到 aria2 RPC"));
+        return;
+    }
+    if (m_previewTorrentBytes.isEmpty()) {
+        emit toastMessage(QStringLiteral("请先解析种子或磁力链接"));
+        return;
+    }
+    QList<int> indices;
+    indices.reserve(selectedIndices.size());
+    for (const QVariant &v : selectedIndices) {
+        const int idx = v.toInt();
+        if (idx > 0) {
+            indices.append(idx);
+        }
+    }
+    if (indices.isEmpty()) {
+        emit toastMessage(QStringLiteral("请至少勾选一个要下载的文件"));
+        return;
+    }
+    m_rpc.addTorrent(m_previewTorrentBytes, dir, indices);
+    clearPreview();
 }
 
 QString AppController::proxyBadgeLabel() const {

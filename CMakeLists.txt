@@ -12,6 +12,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
     Qml
     Quick
     QuickControls2
+    QuickDialogs2
     QuickLayouts
     Network
 )
@@ -33,6 +34,8 @@ endif()
 qt_add_executable(AriaFlow
     src/main.cpp
     src/core/DownloadTask.h
+    src/core/TorrentParser.h
+    src/core/TorrentParser.cpp
     src/core/SystemProxyHelper.h
     src/core/SystemProxyHelper.cpp
     src/core/Aria2RpcClient.h
@@ -92,6 +95,7 @@ target_link_libraries(AriaFlow PRIVATE
     Qt6::Qml
     Qt6::Quick
     Qt6::QuickControls2
+    Qt6::QuickDialogs2
     Qt6::QuickLayouts
     Qt6::Network
 )

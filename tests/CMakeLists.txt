@@ -41,3 +41,22 @@ target_link_libraries(ariaflow_proxy_tests PRIVATE
 )
 
 add_test(NAME SystemProxyTests COMMAND ariaflow_proxy_tests)
+
+add_executable(ariaflow_torrent_tests
+    test_torrent_parser.cpp
+    ../src/core/DownloadTask.h
+    ../src/core/TorrentParser.h
+    ../src/core/TorrentParser.cpp
+)
+
+target_include_directories(ariaflow_torrent_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core
+)
+
+target_link_libraries(ariaflow_torrent_tests PRIVATE
+    Qt6::Test
+    Qt6::Core
+)
+
+add_test(NAME TorrentParserTests COMMAND ariaflow_torrent_tests)
