@@ -24,6 +24,7 @@
 struct LibtorrentEngine::Impl {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
     std::unique_ptr<lt::session> session;
+    QSet<QString> removingGids;
 
     static QString hashToGid(const lt::info_hash_t &hashes) {
         std::ostringstream oss;
@@ -165,6 +166,7 @@ bool LibtorrentEngine::addTorrentBytes(const QByteArray &torrentBytes,
             }
         }
 
+        m_impl->removingGids.remove(Impl::hashToGid(ti->info_hashes()));
         m_impl->session->add_torrent(std::move(params));
         return true;
     } catch (const std::exception &e) {
@@ -205,6 +207,7 @@ bool LibtorrentEngine::addMagnetUri(const QString &magnetUri,
                 params.trackers.push_back(cleaned.toStdString());
             }
         }
+        m_impl->removingGids.remove(Impl::hashToGid(params.info_hashes));
         m_impl->session->add_torrent(std::move(params));
         return true;
     } catch (const std::exception &e) {
@@ -246,6 +249,7 @@ void LibtorrentEngine::resumeTask(const QString &gid) {
 
 void LibtorrentEngine::removeTask(const QString &gid) {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
+    m_impl->removingGids.insert(gid);
     lt::torrent_handle h = m_impl->findHandle(gid);
     if (h.is_valid() && m_impl->session) {
         m_impl->session->remove_torrent(h);
@@ -312,6 +316,10 @@ QList<DownloadTask> LibtorrentEngine::pollTasks(qint64 &outDownSpeed, qint64 &ou
 
     for (const lt::torrent_handle &h : handles) {
         if (!h.is_valid()) continue;
+        const QString gid = Impl::hashToGid(h.info_hashes());
+        if (m_impl->removingGids.contains(gid)) {
+            continue;
+        }
         const lt::torrent_status st = h.status(lt::torrent_handle::query_pieces | lt::torrent_handle::query_name);
 
         DownloadTask t;

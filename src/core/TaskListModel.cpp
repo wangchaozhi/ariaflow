@@ -157,13 +157,34 @@ int TaskListModel::btCount() const {
 }
 
 void TaskListModel::rebuildVisible() {
-    beginResetModel();
-    m_visibleTasks.clear();
+    QList<DownloadTask> nextVisible;
+    nextVisible.reserve(m_allTasks.size());
     for (const auto &t : m_allTasks) {
         if (matchesFilter(t)) {
-            m_visibleTasks.append(t);
+            nextVisible.append(t);
         }
     }
+
+    bool sameStructure = (nextVisible.size() == m_visibleTasks.size());
+    if (sameStructure) {
+        for (int i = 0; i < nextVisible.size(); ++i) {
+            if (nextVisible.at(i).gid != m_visibleTasks.at(i).gid) {
+                sameStructure = false;
+                break;
+            }
+        }
+    }
+
+    if (sameStructure) {
+        m_visibleTasks = std::move(nextVisible);
+        if (!m_visibleTasks.isEmpty()) {
+            emit dataChanged(index(0, 0), index(m_visibleTasks.size() - 1, 0));
+        }
+        return;
+    }
+
+    beginResetModel();
+    m_visibleTasks = std::move(nextVisible);
     endResetModel();
 }
 
