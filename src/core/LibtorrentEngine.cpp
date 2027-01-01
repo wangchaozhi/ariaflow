@@ -25,6 +25,7 @@ struct LibtorrentEngine::Impl {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
     std::unique_ptr<lt::session> session;
     QSet<QString> removingGids;
+    QSet<QString> pausedGids;
 
     static QString hashToGid(const lt::info_hash_t &hashes) {
         std::ostringstream oss;
@@ -167,6 +168,7 @@ bool LibtorrentEngine::addTorrentBytes(const QByteArray &torrentBytes,
         }
 
         m_impl->removingGids.remove(Impl::hashToGid(ti->info_hashes()));
+        m_impl->pausedGids.remove(Impl::hashToGid(ti->info_hashes()));
         m_impl->session->add_torrent(std::move(params));
         return true;
     } catch (const std::exception &e) {
@@ -208,6 +210,7 @@ bool LibtorrentEngine::addMagnetUri(const QString &magnetUri,
             }
         }
         m_impl->removingGids.remove(Impl::hashToGid(params.info_hashes));
+        m_impl->pausedGids.remove(Impl::hashToGid(params.info_hashes));
         m_impl->session->add_torrent(std::move(params));
         return true;
     } catch (const std::exception &e) {
@@ -225,6 +228,7 @@ bool LibtorrentEngine::addMagnetUri(const QString &magnetUri,
 
 void LibtorrentEngine::pauseTask(const QString &gid) {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
+    m_impl->pausedGids.insert(gid);
     lt::torrent_handle h = m_impl->findHandle(gid);
     if (h.is_valid()) {
         h.unset_flags(lt::torrent_flags::auto_managed);
@@ -237,6 +241,7 @@ void LibtorrentEngine::pauseTask(const QString &gid) {
 
 void LibtorrentEngine::resumeTask(const QString &gid) {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
+    m_impl->pausedGids.remove(gid);
     lt::torrent_handle h = m_impl->findHandle(gid);
     if (h.is_valid()) {
         h.set_flags(lt::torrent_flags::auto_managed);
@@ -250,6 +255,7 @@ void LibtorrentEngine::resumeTask(const QString &gid) {
 void LibtorrentEngine::removeTask(const QString &gid) {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
     m_impl->removingGids.insert(gid);
+    m_impl->pausedGids.remove(gid);
     lt::torrent_handle h = m_impl->findHandle(gid);
     if (h.is_valid() && m_impl->session) {
         m_impl->session->remove_torrent(h);
@@ -263,6 +269,7 @@ void LibtorrentEngine::pauseAll() {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
     if (!m_impl->session) return;
     for (lt::torrent_handle &h : m_impl->session->get_torrents()) {
+        m_impl->pausedGids.insert(Impl::hashToGid(h.info_hashes()));
         h.unset_flags(lt::torrent_flags::auto_managed);
         h.pause();
     }
@@ -272,6 +279,7 @@ void LibtorrentEngine::pauseAll() {
 void LibtorrentEngine::resumeAll() {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
     if (!m_impl->session) return;
+    m_impl->pausedGids.clear();
     for (lt::torrent_handle &h : m_impl->session->get_torrents()) {
         h.set_flags(lt::torrent_flags::auto_managed);
         h.resume();
@@ -337,16 +345,20 @@ QList<DownloadTask> LibtorrentEngine::pollTasks(qint64 &outDownSpeed, qint64 &ou
         t.uploadSpeed = st.upload_payload_rate;
         t.connections = st.num_peers;
 
+        const bool isPaused = m_impl->pausedGids.contains(gid) || static_cast<bool>(st.flags & lt::torrent_flags::paused);
+        if (isPaused) {
+            t.downloadSpeed = 0;
+            t.uploadSpeed = 0;
+        }
         outDownSpeed += t.downloadSpeed;
         outUpSpeed += t.uploadSpeed;
 
-        const bool isPaused = static_cast<bool>(st.flags & lt::torrent_flags::paused);
         if (st.errc) {
             t.status = QStringLiteral("error");
-        } else if (st.is_seeding || (t.totalLength > 0 && t.completedLength >= t.totalLength)) {
-            t.status = QStringLiteral("complete");
         } else if (isPaused) {
             t.status = QStringLiteral("paused");
+        } else if (st.is_seeding && t.totalLength > 0 && t.completedLength >= t.totalLength) {
+            t.status = QStringLiteral("complete");
         } else {
             t.status = QStringLiteral("active");
         }

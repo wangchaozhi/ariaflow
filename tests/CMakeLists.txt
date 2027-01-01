@@ -60,3 +60,27 @@ target_link_libraries(ariaflow_torrent_tests PRIVATE
 )
 
 add_test(NAME TorrentParserTests COMMAND ariaflow_torrent_tests)
+
+if(LibtorrentRasterbar_FOUND)
+    add_executable(ariaflow_libtorrent_tests
+        test_libtorrent_engine.cpp
+        ../src/core/DownloadTask.h
+        ../src/core/LibtorrentEngine.h
+        ../src/core/LibtorrentEngine.cpp
+    )
+
+    target_include_directories(ariaflow_libtorrent_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/core
+    )
+
+    target_link_libraries(ariaflow_libtorrent_tests PRIVATE
+        Qt6::Test
+        Qt6::Core
+        LibtorrentRasterbar::torrent-rasterbar
+    )
+
+    target_compile_definitions(ariaflow_libtorrent_tests PRIVATE ARIAFLOW_HAS_LIBTORRENT=1)
+
+    add_test(NAME LibtorrentEngineTests COMMAND ariaflow_libtorrent_tests)
+endif()

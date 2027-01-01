@@ -388,8 +388,10 @@ void AppController::toggleTask(const QString &gid, const QString &status) {
     if (LibtorrentEngine::isLibtorrentGid(gid)) {
         if (status == QStringLiteral("active") || status == QStringLiteral("waiting")) {
             m_libtorrent.pauseTask(gid);
+            emit toastMessage(QStringLiteral("已暂停 BT 任务"));
         } else if (status == QStringLiteral("paused")) {
             m_libtorrent.resumeTask(gid);
+            emit toastMessage(QStringLiteral("已继续 BT 下载"));
         }
         m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
         syncMergedTasks();
@@ -397,8 +399,10 @@ void AppController::toggleTask(const QString &gid, const QString &status) {
     }
     if (status == QStringLiteral("active") || status == QStringLiteral("waiting")) {
         m_rpc.pause(gid);
+        emit toastMessage(QStringLiteral("已暂停任务"));
     } else if (status == QStringLiteral("paused")) {
         m_rpc.unpause(gid);
+        emit toastMessage(QStringLiteral("已继续下载"));
     }
 }
 

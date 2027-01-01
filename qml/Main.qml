@@ -69,6 +69,9 @@ ApplicationWindow {
         function onModelReset() {
             window.refreshSelectedTask()
         }
+        function onDataChanged() {
+            window.refreshSelectedTask()
+        }
     }
 
     // Toast notification handler
