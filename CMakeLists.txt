@@ -105,6 +105,14 @@ target_link_libraries(AriaFlow PRIVATE
 )
 
 if(LibtorrentRasterbar_FOUND)
+    # Prevent ABI mismatch when linking Release-built libtorrent-rasterbar (e.g. Homebrew) in Debug builds.
+    get_target_property(_lt_defs LibtorrentRasterbar::torrent-rasterbar INTERFACE_COMPILE_DEFINITIONS)
+    if(_lt_defs)
+        list(REMOVE_ITEM _lt_defs "$<$<CONFIG:Debug>:TORRENT_USE_ASSERTS>")
+        set_target_properties(LibtorrentRasterbar::torrent-rasterbar PROPERTIES
+            INTERFACE_COMPILE_DEFINITIONS "${_lt_defs}"
+        )
+    endif()
     message(STATUS "AriaFlow: libtorrent-rasterbar enabled (dual-engine BT/uTP mode)")
     target_link_libraries(AriaFlow PRIVATE LibtorrentRasterbar::torrent-rasterbar)
     target_compile_definitions(AriaFlow PRIVATE ARIAFLOW_HAS_LIBTORRENT=1)
