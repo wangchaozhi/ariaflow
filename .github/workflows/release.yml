@@ -346,8 +346,25 @@ jobs:
           export QML_SOURCES_PATHS="${PWD}/qml"
           export VERSION="${RELEASE_TAG}"
           export EXTRA_PLATFORM_PLUGINS="${EXTRA_PLATFORMS}"
-          export EXTRA_QT_PLUGINS="sqldrivers;tls;platformthemes;imageformats;xcbglintegrations;wayland-shell-integration;wayland-decoration-client;wayland-graphics-integration-client"
+          export EXTRA_QT_PLUGINS="tls;platformthemes;imageformats;xcbglintegrations;wayland-shell-integration;wayland-decoration-client;wayland-graphics-integration-client"
           export PATH="${PWD}/tools:${PATH}"
+
+          # Qt 6.6+ ships optional SQL drivers (e.g. libqsqlmimer.so -> libmimerapi.so) that
+          # linuxdeploy-plugin-qt tries to deploy automatically whenever Qt6::Sql is linked.
+          # Temporarily stash non-SQLite drivers so only libqsqlite.so is bundled, then restore.
+          SQL_BACKUP="$(mktemp -d)"
+          restore_sql_drivers() {
+            if [ -d "${SQL_BACKUP}" ]; then
+              mv -f "${SQL_BACKUP}"/*.so "${QT_ROOT_DIR}/plugins/sqldrivers/" 2>/dev/null || true
+              rm -rf "${SQL_BACKUP}"
+            fi
+          }
+          trap restore_sql_drivers EXIT
+          for drv in "${QT_ROOT_DIR}/plugins/sqldrivers"/libqsql*.so; do
+            if [ -f "${drv}" ] && [ "$(basename "${drv}")" != "libqsqlite.so" ]; then
+              mv "${drv}" "${SQL_BACKUP}/"
+            fi
+          done
 
           tools/linuxdeploy-x86_64.AppImage \
             --appdir AppDir \
@@ -357,10 +374,10 @@ jobs:
             --icon-file AppDir/usr/share/icons/hicolor/512x512/apps/ariaflow.png \
             --plugin qt
 
-          # Prune unused SQL drivers if any slipped in
-          if [ -d AppDir/usr/plugins/sqldrivers ]; then
-            find AppDir/usr/plugins/sqldrivers -name 'libqsql*.so' ! -name 'libqsqlite.so' -delete
-          fi
+          restore_sql_drivers
+          trap - EXIT
+
+          test -f AppDir/usr/plugins/sqldrivers/libqsqlite.so
 
           # Verify zero unresolved shared libraries inside AppDir
           MISSING=0
