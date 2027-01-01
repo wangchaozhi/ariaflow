@@ -227,8 +227,14 @@ jobs:
           $env:ARIAFLOW_SMOKE_REQUIRE_ARIA2 = "1"
           & .\dist\AriaFlow\bin\aria2c.exe --version | Select-Object -First 3
           if ($LASTEXITCODE -ne 0) { throw "Bundled aria2c.exe failed with exit code $LASTEXITCODE" }
-          & .\dist\AriaFlow\AriaFlow.exe
-          if ($LASTEXITCODE -ne 0) { throw "Packaged AriaFlow.exe smoke test failed with exit code $LASTEXITCODE" }
+          $proc = Start-Process `
+            -FilePath (Resolve-Path ".\dist\AriaFlow\AriaFlow.exe").Path `
+            -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput "smoke_out.txt" `
+            -RedirectStandardError "smoke_err.txt"
+          if (Test-Path "smoke_out.txt") { Get-Content "smoke_out.txt" }
+          if (Test-Path "smoke_err.txt") { Get-Content "smoke_err.txt" }
+          if ($proc.ExitCode -ne 0) { throw "Packaged AriaFlow.exe smoke test failed with exit code $($proc.ExitCode)" }
 
       - name: Package ZIP
         shell: pwsh
@@ -337,7 +343,7 @@ jobs:
           export QML_SOURCES_PATHS="${PWD}/qml"
           export VERSION="${RELEASE_TAG}"
           export EXTRA_PLATFORM_PLUGINS="${EXTRA_PLATFORMS}"
-          export EXTRA_QT_PLUGINS="sqldrivers/libqsqlite.so;tls;platformthemes;imageformats;xcbglintegrations;wayland-shell-integration;wayland-decoration-client;wayland-graphics-integration-client"
+          export EXTRA_QT_PLUGINS="sqldrivers;tls;platformthemes;imageformats;xcbglintegrations;wayland-shell-integration;wayland-decoration-client;wayland-graphics-integration-client"
           export PATH="${PWD}/tools:${PATH}"
 
           tools/linuxdeploy-x86_64.AppImage \
@@ -386,6 +392,7 @@ jobs:
           AppDir/usr/bin/aria2c --version | head -n 3
           xvfb-run -a env \
             QT_QPA_PLATFORM=xcb \
+            QT_QUICK_BACKEND=software \
             ARIAFLOW_SMOKE_TEST=1 \
             ARIAFLOW_SMOKE_REQUIRE_ARIA2=1 \
             LD_LIBRARY_PATH="" \
