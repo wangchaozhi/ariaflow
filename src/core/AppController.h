@@ -8,6 +8,7 @@
 #include "Aria2ProcessManager.h"
 #include "Aria2RpcClient.h"
 #include "BtTrackerManager.h"
+#include "LibtorrentEngine.h"
 #include "TaskListModel.h"
 
 class AppController : public QObject {
@@ -94,12 +95,22 @@ signals:
 private:
     void resolveAndApplyProxy(bool notifyUser);
     void loadPreviewFromBytes(const QByteArray &torrentBytes);
+    void syncMergedTasks();
+    bool useLocalLibtorrent() const;
     TaskListModel m_taskModel;
     Aria2RpcClient m_rpc;
     Aria2ProcessManager m_processManager;
     Aria2EngineInstaller m_installer;
     BtTrackerManager m_trackerManager;
+    LibtorrentEngine m_libtorrent;
     QTimer m_pollTimer;
+
+    QList<DownloadTask> m_aria2Tasks;
+    QList<DownloadTask> m_libtorrentTasks;
+    qint64 m_aria2DownSpeed = 0;
+    qint64 m_aria2UpSpeed = 0;
+    qint64 m_ltDownSpeed = 0;
+    qint64 m_ltUpSpeed = 0;
 
     bool m_rpcConnected = false;
     QString m_statusBanner{QStringLiteral("正在连接 aria2 RPC...")};

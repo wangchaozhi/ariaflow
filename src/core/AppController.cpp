@@ -29,13 +29,16 @@ AppController::AppController(QObject *parent)
     });
 
     connect(&m_rpc, &Aria2RpcClient::globalStatUpdated, this, [this](qint64 down, qint64 up, int, int, int) {
-        m_globalDownSpeed = down;
-        m_globalUpSpeed = up;
+        m_aria2DownSpeed = down;
+        m_aria2UpSpeed = up;
+        m_globalDownSpeed = m_aria2DownSpeed + (useLocalLibtorrent() ? m_ltDownSpeed : 0);
+        m_globalUpSpeed = m_aria2UpSpeed + (useLocalLibtorrent() ? m_ltUpSpeed : 0);
         emit speedChanged();
     });
 
     connect(&m_rpc, &Aria2RpcClient::tasksUpdated, this, [this](const QList<DownloadTask> &tasks) {
-        m_taskModel.setAllTasks(tasks);
+        m_aria2Tasks = tasks;
+        syncMergedTasks();
     });
 
     connect(&m_rpc, &Aria2RpcClient::rpcError, this, [this](const QString &msg) {
@@ -89,7 +92,29 @@ AppController::AppController(QObject *parent)
     m_manualProxyUrl = settings.value(QStringLiteral("network/manualProxyUrl")).toString();
 
     m_pollTimer.setInterval(1200);
-    connect(&m_pollTimer, &QTimer::timeout, &m_rpc, &Aria2RpcClient::refreshAll);
+    connect(&m_pollTimer, &QTimer::timeout, this, [this]() {
+        m_rpc.refreshAll();
+        if (useLocalLibtorrent()) {
+            m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
+            m_globalDownSpeed = m_aria2DownSpeed + m_ltDownSpeed;
+            m_globalUpSpeed = m_aria2UpSpeed + m_ltUpSpeed;
+            emit speedChanged();
+            syncMergedTasks();
+        }
+    });
+}
+
+bool AppController::useLocalLibtorrent() const {
+    return m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable();
+}
+
+void AppController::syncMergedTasks() {
+    QList<DownloadTask> combined;
+    if (useLocalLibtorrent()) {
+        combined.append(m_libtorrentTasks);
+    }
+    combined.append(m_aria2Tasks);
+    m_taskModel.setAllTasks(combined);
 }
 
 void AppController::initialize() {
@@ -193,10 +218,6 @@ void AppController::clearPreview() {
 }
 
 void AppController::submitPreviewDownload(const QString &dir, const QVariantList &selectedIndices) {
-    if (!m_rpcConnected) {
-        emit toastMessage(QStringLiteral("当前未连接到 aria2 RPC"));
-        return;
-    }
     if (m_previewTorrentBytes.isEmpty()) {
         emit toastMessage(QStringLiteral("请先解析种子或磁力链接"));
         return;
@@ -211,6 +232,25 @@ void AppController::submitPreviewDownload(const QString &dir, const QVariantList
     }
     if (indices.isEmpty()) {
         emit toastMessage(QStringLiteral("请至少勾选一个要下载的文件"));
+        return;
+    }
+
+    if (useLocalLibtorrent()) {
+        const QStringList trackers = m_trackerManager.cachedOrDefaultTrackers().split(QLatin1Char(','), Qt::SkipEmptyParts);
+        QString err;
+        if (m_libtorrent.addTorrentBytes(m_previewTorrentBytes, dir, indices, trackers, err)) {
+            m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
+            syncMergedTasks();
+            clearPreview();
+            emit toastMessage(QStringLiteral("已通过 libtorrent (uTP) 开始下载选中文件"));
+        } else {
+            emit toastMessage(QStringLiteral("libtorrent 添加失败：") + err);
+        }
+        return;
+    }
+
+    if (!m_rpcConnected) {
+        emit toastMessage(QStringLiteral("当前未连接到 aria2 RPC"));
         return;
     }
     m_rpc.addTorrent(m_previewTorrentBytes, dir, indices);
@@ -325,6 +365,18 @@ void AppController::setSearchQuery(const QString &query) {
 }
 
 void AppController::addUri(const QString &uri, const QString &dir, int split) {
+    if (useLocalLibtorrent() && uri.trimmed().startsWith(QStringLiteral("magnet:"), Qt::CaseInsensitive)) {
+        const QStringList trackers = m_trackerManager.cachedOrDefaultTrackers().split(QLatin1Char(','), Qt::SkipEmptyParts);
+        QString err;
+        if (m_libtorrent.addMagnetUri(uri, dir, trackers, err)) {
+            m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
+            syncMergedTasks();
+            emit toastMessage(QStringLiteral("已通过 libtorrent (uTP) 开始磁力下载"));
+        } else {
+            emit toastMessage(QStringLiteral("磁力添加失败：") + err);
+        }
+        return;
+    }
     if (!m_rpcConnected) {
         emit toastMessage(QStringLiteral("当前未连接到 aria2 RPC，请先安装本机 aria2 或配置远程节点"));
         return;
@@ -333,6 +385,16 @@ void AppController::addUri(const QString &uri, const QString &dir, int split) {
 }
 
 void AppController::toggleTask(const QString &gid, const QString &status) {
+    if (LibtorrentEngine::isLibtorrentGid(gid)) {
+        if (status == QStringLiteral("active") || status == QStringLiteral("waiting")) {
+            m_libtorrent.pauseTask(gid);
+        } else if (status == QStringLiteral("paused")) {
+            m_libtorrent.resumeTask(gid);
+        }
+        m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
+        syncMergedTasks();
+        return;
+    }
     if (status == QStringLiteral("active") || status == QStringLiteral("waiting")) {
         m_rpc.pause(gid);
     } else if (status == QStringLiteral("paused")) {
@@ -341,6 +403,12 @@ void AppController::toggleTask(const QString &gid, const QString &status) {
 }
 
 void AppController::removeTask(const QString &gid, const QString &status) {
+    if (LibtorrentEngine::isLibtorrentGid(gid)) {
+        m_libtorrent.removeTask(gid);
+        m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
+        syncMergedTasks();
+        return;
+    }
     const bool stopped = (status == QStringLiteral("complete") || status == QStringLiteral("error") || status == QStringLiteral("removed"));
     m_rpc.remove(gid, stopped);
 }
@@ -358,14 +426,31 @@ void AppController::updateSelectedFiles(const QString &gid, const QVariantList &
         emit toastMessage(QStringLiteral("请至少勾选一个要下载的文件"));
         return;
     }
+    if (LibtorrentEngine::isLibtorrentGid(gid)) {
+        m_libtorrent.selectFiles(gid, indices);
+        m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
+        syncMergedTasks();
+        emit toastMessage(QStringLiteral("已更新 BT 文件选择，立即生效"));
+        return;
+    }
     m_rpc.selectFiles(gid, indices);
 }
 
 void AppController::pauseAll() {
+    if (useLocalLibtorrent()) {
+        m_libtorrent.pauseAll();
+        m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
+        syncMergedTasks();
+    }
     m_rpc.pauseAll();
 }
 
 void AppController::unpauseAll() {
+    if (useLocalLibtorrent()) {
+        m_libtorrent.resumeAll();
+        m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
+        syncMergedTasks();
+    }
     m_rpc.unpauseAll();
 }
 

@@ -17,6 +17,8 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
     Network
 )
 
+find_package(LibtorrentRasterbar CONFIG QUIET)
+
 qt_standard_project_setup(REQUIRES 6.5)
 
 set(APP_ICON_MACOS "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/AriaFlow.icns")
@@ -36,6 +38,8 @@ qt_add_executable(AriaFlow
     src/core/DownloadTask.h
     src/core/TorrentParser.h
     src/core/TorrentParser.cpp
+    src/core/LibtorrentEngine.h
+    src/core/LibtorrentEngine.cpp
     src/core/SystemProxyHelper.h
     src/core/SystemProxyHelper.cpp
     src/core/Aria2RpcClient.h
@@ -99,6 +103,14 @@ target_link_libraries(AriaFlow PRIVATE
     Qt6::QuickLayouts
     Qt6::Network
 )
+
+if(LibtorrentRasterbar_FOUND)
+    message(STATUS "AriaFlow: libtorrent-rasterbar enabled (dual-engine BT/uTP mode)")
+    target_link_libraries(AriaFlow PRIVATE LibtorrentRasterbar::torrent-rasterbar)
+    target_compile_definitions(AriaFlow PRIVATE ARIAFLOW_HAS_LIBTORRENT=1)
+else()
+    message(STATUS "AriaFlow: libtorrent-rasterbar not found, using aria2-only mode")
+endif()
 
 option(ARIAFLOW_BUILD_TESTS "Build unit tests" ON)
 if(ARIAFLOW_BUILD_TESTS)
