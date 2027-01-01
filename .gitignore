@@ -1,0 +1,17 @@
+# Build directories
+build/
+cmake-build-*/
+out/
+
+# IDE & Editor
+.vscode/
+.idea/
+*.user
+*.autosave
+.DS_Store
+
+# Qt / CMake artifacts
+CMakeUserPresets.json
+*.qm
+*.qmlc
+*.jsc

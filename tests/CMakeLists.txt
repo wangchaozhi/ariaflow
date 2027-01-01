@@ -1,0 +1,20 @@
+find_package(Qt6 REQUIRED COMPONENTS Test)
+
+add_executable(ariaflow_tests
+    test_task_model.cpp
+    ../src/core/DownloadTask.h
+    ../src/core/TaskListModel.h
+    ../src/core/TaskListModel.cpp
+)
+
+target_include_directories(ariaflow_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core
+)
+
+target_link_libraries(ariaflow_tests PRIVATE
+    Qt6::Test
+    Qt6::Core
+)
+
+add_test(NAME TaskModelTests COMMAND ariaflow_tests)

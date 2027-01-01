@@ -1,0 +1,422 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Rectangle {
+    id: root
+
+    property var taskData: ({})
+    property bool compact: false
+    signal closeRequested()
+
+    readonly property bool hasTask: taskData && taskData.gid !== undefined && taskData.gid !== ""
+    readonly property real taskProgress: hasTask ? Number(taskData.progress || 0) : 0
+    readonly property string taskStatus: hasTask ? String(taskData.status || "") : ""
+    readonly property string taskBitfield: hasTask ? String(taskData.bitfield || "") : ""
+
+    function pieceFilled(index) {
+        if (!hasTask) return false
+        if (taskStatus === "complete" || taskProgress >= 0.999) return true
+        if (taskBitfield.length > 0) {
+            var charIdx = Math.floor((index / 32.0) * taskBitfield.length)
+            var hexChar = taskBitfield.charAt(Math.min(charIdx, taskBitfield.length - 1))
+            var nibble = parseInt(hexChar, 16)
+            if (!isNaN(nibble)) {
+                return nibble >= 8 || (nibble > 0 && (index % 2 === 0))
+            }
+        }
+        return index < Math.round(taskProgress * 32)
+    }
+
+    color: Theme.surface
+    radius: compact ? Theme.radiusCard : 0
+
+    // Empty state
+    ColumnLayout {
+        anchors.centerIn: parent
+        width: parent.width - 40
+        spacing: 8
+        visible: !root.hasTask
+
+        Label {
+            Layout.alignment: Qt.AlignHCenter
+            text: "📄"
+            font.pixelSize: 28
+        }
+
+        Label {
+            Layout.alignment: Qt.AlignHCenter
+            text: "未选择任务"
+            font.pixelSize: 15
+            font.weight: Font.DemiBold
+            color: Theme.textPrimary
+        }
+
+        Label {
+            Layout.fillWidth: true
+            text: "点击任意下载任务卡片，查看实时分片、传输速率与保存路径。"
+            font.pixelSize: 12
+            color: Theme.textSecondary
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+        }
+    }
+
+    // Detail content
+    Flickable {
+        anchors.fill: parent
+        anchors.margins: 16
+        visible: root.hasTask
+        clip: true
+        contentWidth: width
+        contentHeight: detailColumn.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        ColumnLayout {
+            id: detailColumn
+            width: parent.width
+            spacing: 14
+
+            // Header
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Label {
+                    Layout.fillWidth: true
+                    text: "任务详情"
+                    font.pixelSize: 15
+                    font.bold: true
+                    color: Theme.textPrimary
+                }
+
+                Button {
+                    visible: root.compact
+                    implicitWidth: 28
+                    implicitHeight: 28
+                    padding: 0
+
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: parent.hovered ? Theme.surfaceHover : "transparent"
+                        border.width: 1
+                        border.color: Theme.border
+                    }
+
+                    contentItem: Label {
+                        text: "✕"
+                        font.pixelSize: 12
+                        color: Theme.textSecondary
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    onClicked: root.closeRequested()
+                }
+            }
+
+            // Name & Badges
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: headerCol.implicitHeight + 20
+                radius: Theme.radiusControl
+                color: Theme.inputBg
+                border.width: 1
+                border.color: Theme.border
+
+                ColumnLayout {
+                    id: headerCol
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 8
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.hasTask ? String(root.taskData.name || "") : ""
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                        color: Theme.textPrimary
+                        wrapMode: Text.WrapAnywhere
+                    }
+
+                    RowLayout {
+                        spacing: 8
+
+                        Rectangle {
+                            implicitWidth: protoLbl.implicitWidth + 12
+                            implicitHeight: 20
+                            radius: 5
+                            color: Qt.alpha(Theme.protocolColor(root.hasTask ? root.taskData.protocol : "HTTP"), 0.16)
+
+                            Label {
+                                id: protoLbl
+                                anchors.centerIn: parent
+                                text: root.hasTask ? String(root.taskData.protocol || "HTTP") : ""
+                                font.pixelSize: 11
+                                font.bold: true
+                                color: Theme.protocolColor(root.hasTask ? root.taskData.protocol : "HTTP")
+                            }
+                        }
+
+                        Rectangle {
+                            implicitWidth: stLbl.implicitWidth + 12
+                            implicitHeight: 20
+                            radius: Theme.radiusPill
+                            color: Qt.alpha(Theme.statusColor(root.taskStatus), 0.16)
+
+                            Label {
+                                id: stLbl
+                                anchors.centerIn: parent
+                                text: Theme.statusLabel(root.taskStatus)
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                color: Theme.statusColor(root.taskStatus)
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Label {
+                            text: Math.round(root.taskProgress * 100) + "%"
+                            font.pixelSize: 12
+                            font.bold: true
+                            color: Theme.statusColor(root.taskStatus)
+                        }
+                    }
+
+                    // Progress bar
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 6
+                        radius: 3
+                        color: Theme.darkMode ? "#262C3A" : "#E2E8F0"
+                        clip: true
+
+                        Rectangle {
+                            width: Math.max(0, Math.min(parent.width, parent.width * root.taskProgress))
+                            height: parent.height
+                            radius: 3
+                            color: Theme.statusColor(root.taskStatus)
+                        }
+                    }
+                }
+            }
+
+            // Metrics Grid
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: 10
+                rowSpacing: 10
+
+                Repeater {
+                    model: root.hasTask ? [
+                        { label: "大小进度", value: appController.formatBytes(Number(root.taskData.completedLength || 0)) + " / " + appController.formatBytes(Number(root.taskData.totalLength || 0)) },
+                        { label: "下载速度", value: appController.formatSpeed(Number(root.taskData.downloadSpeed || 0)) },
+                        { label: "上传速度", value: appController.formatSpeed(Number(root.taskData.uploadSpeed || 0)) },
+                        { label: "活动连接", value: String(root.taskData.connections || 0) + " 个" }
+                    ] : []
+
+                    delegate: Rectangle {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        implicitHeight: 54
+                        radius: Theme.radiusControl
+                        color: Theme.inputBg
+                        border.width: 1
+                        border.color: Theme.border
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 2
+
+                            Label {
+                                text: modelData.label
+                                font.pixelSize: 11
+                                color: Theme.textSecondary
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: modelData.value
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                color: Theme.textPrimary
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 32-block Piece Map
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        text: "分片地图 (32 块)"
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                        color: Theme.textSecondary
+                    }
+                    Item { Layout.fillWidth: true }
+                    Label {
+                        visible: root.hasTask && Number(root.taskData.numPieces || 0) > 0
+                        text: "共 " + Number(root.taskData.numPieces || 0) + " 片"
+                        font.pixelSize: 11
+                        color: Theme.textSecondary
+                    }
+                }
+
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: 8
+                    columnSpacing: 4
+                    rowSpacing: 4
+
+                    Repeater {
+                        model: 32
+                        delegate: Rectangle {
+                            required property int index
+                            readonly property bool filled: root.pieceFilled(index)
+                            Layout.fillWidth: true
+                            height: 14
+                            radius: 3
+                            color: filled
+                                   ? Theme.statusColor(root.taskStatus)
+                                   : (Theme.darkMode ? "#242A38" : "#E5EAF2")
+                            opacity: filled ? 0.92 : 0.7
+                        }
+                    }
+                }
+            }
+
+            // Save Directory
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+
+                Label {
+                    text: "保存目录"
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    color: Theme.textSecondary
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: dirLabel.implicitHeight + 16
+                    radius: Theme.radiusControl
+                    color: Theme.inputBg
+                    border.width: 1
+                    border.color: Theme.border
+
+                    Label {
+                        id: dirLabel
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        text: root.hasTask ? String(root.taskData.dir || "-") : "-"
+                        font.pixelSize: 12
+                        color: Theme.textPrimary
+                        wrapMode: Text.WrapAnywhere
+                    }
+                }
+            }
+
+            // Source URI
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+
+                Label {
+                    text: "源地址 (URI)"
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    color: Theme.textSecondary
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: uriLabel.implicitHeight + 16
+                    radius: Theme.radiusControl
+                    color: Theme.inputBg
+                    border.width: 1
+                    border.color: Theme.border
+
+                    Label {
+                        id: uriLabel
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        text: root.hasTask ? String(root.taskData.uri || "无直链 / BT 元数据") : "-"
+                        font.pixelSize: 12
+                        color: Theme.textPrimary
+                        wrapMode: Text.WrapAnywhere
+                    }
+                }
+            }
+
+            // Quick Actions
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                visible: root.hasTask
+
+                Button {
+                    Layout.fillWidth: true
+                    visible: root.taskStatus !== "complete" && root.taskStatus !== "removed"
+                    implicitHeight: 36
+
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: parent.hovered ? Theme.primaryHover : Theme.primary
+                    }
+
+                    contentItem: Label {
+                        text: (root.taskStatus === "active" || root.taskStatus === "waiting") ? "暂停任务" : "继续下载"
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                        color: Theme.textOnPrimary
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    onClicked: appController.toggleTask(String(root.taskData.gid), root.taskStatus)
+                }
+
+                Button {
+                    Layout.fillWidth: true
+                    implicitHeight: 36
+
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: parent.hovered ? Qt.alpha(Theme.error, 0.16) : "transparent"
+                        border.width: 1
+                        border.color: Theme.error
+                    }
+
+                    contentItem: Label {
+                        text: "移除任务"
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                        color: Theme.error
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    onClicked: {
+                        appController.removeTask(String(root.taskData.gid), root.taskStatus)
+                        if (root.compact) {
+                            root.closeRequested()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
