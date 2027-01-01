@@ -1,4 +1,4 @@
-find_package(Qt6 REQUIRED COMPONENTS Test)
+find_package(Qt6 REQUIRED COMPONENTS Test Network)
 
 add_executable(ariaflow_tests
     test_task_model.cpp
@@ -18,3 +18,22 @@ target_link_libraries(ariaflow_tests PRIVATE
 )
 
 add_test(NAME TaskModelTests COMMAND ariaflow_tests)
+
+add_executable(ariaflow_proxy_tests
+    test_system_proxy.cpp
+    ../src/core/SystemProxyHelper.h
+    ../src/core/SystemProxyHelper.cpp
+)
+
+target_include_directories(ariaflow_proxy_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core
+)
+
+target_link_libraries(ariaflow_proxy_tests PRIVATE
+    Qt6::Test
+    Qt6::Core
+    Qt6::Network
+)
+
+add_test(NAME SystemProxyTests COMMAND ariaflow_proxy_tests)

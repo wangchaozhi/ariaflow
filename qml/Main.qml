@@ -176,6 +176,40 @@ ApplicationWindow {
 
                 Item { Layout.fillWidth: true }
 
+                // Proxy Settings Button
+                Button {
+                    implicitHeight: 34
+                    leftPadding: 10
+                    rightPadding: 10
+                    ToolTip.visible: hovered
+                    ToolTip.text: appController.proxyStatusSummary
+
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: parent.hovered ? Theme.surfaceHover : Theme.inputBg
+                        border.width: 1
+                        border.color: appController.effectiveProxyUrl.length > 0 ? Theme.primary : Theme.border
+                    }
+
+                    contentItem: RowLayout {
+                        spacing: 6
+                        Rectangle {
+                            width: 7
+                            height: 7
+                            radius: 3.5
+                            color: appController.effectiveProxyUrl.length > 0 ? Theme.primary : Theme.textSecondary
+                        }
+                        Label {
+                            text: appController.proxyBadgeLabel
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: Theme.textPrimary
+                        }
+                    }
+
+                    onClicked: proxyDialog.openWithCurrent()
+                }
+
                 // Pause All
                 Button {
                     implicitHeight: 34
@@ -708,6 +742,52 @@ ApplicationWindow {
                     id: mobileNodeCol
                     width: parent.width
                     spacing: 12
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: mobileProxyCol.implicitHeight + 24
+                        radius: Theme.radiusCard
+                        color: Theme.surface
+                        border.width: 1
+                        border.color: Theme.border
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: proxyDialog.openWithCurrent()
+                        }
+
+                        ColumnLayout {
+                            id: mobileProxyCol
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label {
+                                    text: "下载代理设置"
+                                    font.pixelSize: 12
+                                    color: Theme.textSecondary
+                                    Layout.fillWidth: true
+                                }
+                                Label {
+                                    text: appController.proxyBadgeLabel + " ›"
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    color: Theme.primary
+                                }
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: appController.proxyStatusSummary
+                                font.pixelSize: 12
+                                color: Theme.textPrimary
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                    }
 
                     Rectangle {
                         Layout.fillWidth: true
@@ -1253,6 +1333,10 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    ProxySettingsDialog {
+        id: proxyDialog
     }
 
     // =========================================================================

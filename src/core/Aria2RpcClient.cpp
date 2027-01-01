@@ -65,6 +65,12 @@ void Aria2RpcClient::unpauseAll() {
     sendRequest(QStringLiteral("aria2.unpauseAll"), {}, QStringLiteral("unpauseAll"));
 }
 
+void Aria2RpcClient::setGlobalProxy(const QString &proxyUrl) {
+    QJsonObject options;
+    options.insert(QStringLiteral("all-proxy"), proxyUrl.trimmed());
+    sendRequest(QStringLiteral("aria2.changeGlobalOption"), QJsonArray{options}, QStringLiteral("changeGlobalOption"));
+}
+
 void Aria2RpcClient::sendRequest(const QString &method, const QJsonArray &params, const QString &tag) {
     if (!m_endpoint.isValid() || m_endpoint.isEmpty()) {
         return;

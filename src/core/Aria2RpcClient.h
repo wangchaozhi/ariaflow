@@ -26,6 +26,7 @@ public:
     void remove(const QString &gid, bool isStopped);
     void pauseAll();
     void unpauseAll();
+    void setGlobalProxy(const QString &proxyUrl);
 
 signals:
     void connectionStateChanged(bool connected, const QString &message);

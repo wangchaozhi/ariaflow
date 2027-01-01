@@ -21,6 +21,8 @@ qt_standard_project_setup(REQUIRES 6.5)
 qt_add_executable(AriaFlow
     src/main.cpp
     src/core/DownloadTask.h
+    src/core/SystemProxyHelper.h
+    src/core/SystemProxyHelper.cpp
     src/core/Aria2RpcClient.h
     src/core/Aria2RpcClient.cpp
     src/core/Aria2ProcessManager.h
@@ -44,6 +46,7 @@ qt_add_qml_module(AriaFlow
         qml/components/TaskCard.qml
         qml/components/TaskInspector.qml
         qml/components/NewTaskDialog.qml
+        qml/components/ProxySettingsDialog.qml
 )
 
 set_target_properties(AriaFlow PROPERTIES

@@ -40,10 +40,11 @@ QString Aria2ProcessManager::findAria2Binary() const {
     return {};
 }
 
-bool Aria2ProcessManager::startLocalDaemon(int rpcPort, const QString &secret) {
+bool Aria2ProcessManager::startLocalDaemon(int rpcPort, const QString &secret, const QString &proxyUrl) {
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     Q_UNUSED(rpcPort);
     Q_UNUSED(secret);
+    Q_UNUSED(proxyUrl);
     m_statusMessage = QStringLiteral("移动端默认连接远程 RPC 节点");
     emit daemonStatusChanged(false, m_statusMessage);
     return false;
@@ -74,6 +75,9 @@ bool Aria2ProcessManager::startLocalDaemon(int rpcPort, const QString &secret) {
     };
     if (!secret.isEmpty()) {
         args.append(QStringLiteral("--rpc-secret=%1").arg(secret));
+    }
+    if (!proxyUrl.trimmed().isEmpty()) {
+        args.append(QStringLiteral("--all-proxy=%1").arg(proxyUrl.trimmed()));
     }
 
     m_process.start(m_binaryPath, args);

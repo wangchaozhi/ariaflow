@@ -1,5 +1,7 @@
 #include "AppController.h"
+#include "SystemProxyHelper.h"
 
+#include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
 
@@ -8,9 +10,13 @@ AppController::AppController(QObject *parent)
     m_defaultDownloadDir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + QStringLiteral("/AriaFlow");
 
     connect(&m_rpc, &Aria2RpcClient::connectionStateChanged, this, [this](bool connected, const QString &msg) {
+        const bool newlyConnected = connected && !m_rpcConnected;
         m_rpcConnected = connected;
         if (connected) {
             m_statusBanner = QStringLiteral("已连接 · ") + m_activeNodeLabel;
+            if (newlyConnected) {
+                m_rpc.setGlobalProxy(m_effectiveProxyUrl);
+            }
         } else if (m_activeNodeId == QStringLiteral("local") && !m_processManager.isRunning() && !m_processManager.statusMessage().isEmpty()) {
             m_statusBanner = m_processManager.statusMessage();
         } else {
@@ -39,14 +45,78 @@ AppController::AppController(QObject *parent)
         }
     });
 
+    QSettings settings;
+    m_proxyMode = settings.value(QStringLiteral("network/proxyMode"), QStringLiteral("system")).toString();
+    m_manualProxyUrl = settings.value(QStringLiteral("network/manualProxyUrl")).toString();
+
     m_pollTimer.setInterval(1200);
     connect(&m_pollTimer, &QTimer::timeout, &m_rpc, &Aria2RpcClient::refreshAll);
 }
 
 void AppController::initialize() {
-    m_processManager.startLocalDaemon(6800);
+    resolveAndApplyProxy(false);
+    m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl);
     switchToLocalNode();
     m_pollTimer.start();
+}
+
+QString AppController::proxyBadgeLabel() const {
+    if (m_proxyMode == QStringLiteral("none")) {
+        return QStringLiteral("直连");
+    }
+    if (m_proxyMode == QStringLiteral("manual")) {
+        return m_effectiveProxyUrl.isEmpty() ? QStringLiteral("手动代理") : QStringLiteral("手动代理");
+    }
+    return m_effectiveProxyUrl.isEmpty() ? QStringLiteral("系统代理(直连)") : QStringLiteral("系统代理");
+}
+
+void AppController::setProxyConfig(const QString &mode, const QString &manualUrl) {
+    if (mode == QStringLiteral("system") || mode == QStringLiteral("manual") || mode == QStringLiteral("none")) {
+        m_proxyMode = mode;
+    } else {
+        m_proxyMode = QStringLiteral("system");
+    }
+    m_manualProxyUrl = manualUrl.trimmed();
+
+    QSettings settings;
+    settings.setValue(QStringLiteral("network/proxyMode"), m_proxyMode);
+    settings.setValue(QStringLiteral("network/manualProxyUrl"), m_manualProxyUrl);
+
+    resolveAndApplyProxy(true);
+}
+
+void AppController::refreshSystemProxy() {
+    resolveAndApplyProxy(true);
+}
+
+void AppController::resolveAndApplyProxy(bool notifyUser) {
+    if (m_proxyMode == QStringLiteral("none")) {
+        m_effectiveProxyUrl.clear();
+        m_proxyStatusSummary = QStringLiteral("已关闭代理（直连下载）");
+    } else if (m_proxyMode == QStringLiteral("manual")) {
+        m_effectiveProxyUrl = SystemProxyHelper::normalizeManualProxy(m_manualProxyUrl);
+        if (m_effectiveProxyUrl.isEmpty()) {
+            m_proxyStatusSummary = QStringLiteral("未填写手动代理地址（当前直连）");
+        } else if (m_effectiveProxyUrl.startsWith(QStringLiteral("socks"), Qt::CaseInsensitive)) {
+            m_proxyStatusSummary = QStringLiteral("aria2 原生仅支持 HTTP/HTTPS 代理，建议改填 HTTP/混合端口");
+            m_effectiveProxyUrl.clear();
+        } else {
+            m_proxyStatusSummary = QStringLiteral("手动代理：%1").arg(m_effectiveProxyUrl);
+        }
+    } else {
+        const ProxyDetectionResult detected = SystemProxyHelper::detectSystemProxy();
+        m_effectiveProxyUrl = detected.proxyUrl;
+        m_proxyStatusSummary = detected.summary;
+    }
+
+    if (m_rpcConnected) {
+        m_rpc.setGlobalProxy(m_effectiveProxyUrl);
+    }
+
+    emit proxyChanged();
+    if (notifyUser) {
+        emit toastMessage(m_proxyStatusSummary);
+    }
 }
 
 void AppController::switchToLocalNode() {

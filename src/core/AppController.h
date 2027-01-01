@@ -19,6 +19,11 @@ class AppController : public QObject {
     Q_PROPERTY(QString downloadSpeedText READ downloadSpeedText NOTIFY speedChanged)
     Q_PROPERTY(QString uploadSpeedText READ uploadSpeedText NOTIFY speedChanged)
     Q_PROPERTY(QString defaultDownloadDir READ defaultDownloadDir CONSTANT)
+    Q_PROPERTY(QString proxyMode READ proxyMode NOTIFY proxyChanged)
+    Q_PROPERTY(QString manualProxyUrl READ manualProxyUrl NOTIFY proxyChanged)
+    Q_PROPERTY(QString effectiveProxyUrl READ effectiveProxyUrl NOTIFY proxyChanged)
+    Q_PROPERTY(QString proxyStatusSummary READ proxyStatusSummary NOTIFY proxyChanged)
+    Q_PROPERTY(QString proxyBadgeLabel READ proxyBadgeLabel NOTIFY proxyChanged)
 public:
     explicit AppController(QObject *parent = nullptr);
 
@@ -31,10 +36,17 @@ public:
     QString downloadSpeedText() const;
     QString uploadSpeedText() const;
     QString defaultDownloadDir() const { return m_defaultDownloadDir; }
+    QString proxyMode() const { return m_proxyMode; }
+    QString manualProxyUrl() const { return m_manualProxyUrl; }
+    QString effectiveProxyUrl() const { return m_effectiveProxyUrl; }
+    QString proxyStatusSummary() const { return m_proxyStatusSummary; }
+    QString proxyBadgeLabel() const;
 
     Q_INVOKABLE void initialize();
     Q_INVOKABLE void switchToLocalNode();
     Q_INVOKABLE void switchToRemoteNode(const QString &url, const QString &secret);
+    Q_INVOKABLE void setProxyConfig(const QString &mode, const QString &manualUrl);
+    Q_INVOKABLE void refreshSystemProxy();
     Q_INVOKABLE void setFilter(const QString &filter);
     Q_INVOKABLE void setSearchQuery(const QString &query);
     Q_INVOKABLE void addUri(const QString &uri, const QString &dir, int split);
@@ -48,9 +60,11 @@ public:
 signals:
     void stateChanged();
     void speedChanged();
+    void proxyChanged();
     void toastMessage(const QString &message);
 
 private:
+    void resolveAndApplyProxy(bool notifyUser);
     TaskListModel m_taskModel;
     Aria2RpcClient m_rpc;
     Aria2ProcessManager m_processManager;
@@ -63,4 +77,8 @@ private:
     QString m_defaultDownloadDir;
     qint64 m_globalDownSpeed = 0;
     qint64 m_globalUpSpeed = 0;
+    QString m_proxyMode{QStringLiteral("system")};
+    QString m_manualProxyUrl;
+    QString m_effectiveProxyUrl;
+    QString m_proxyStatusSummary;
 };
