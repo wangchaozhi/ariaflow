@@ -107,7 +107,16 @@ ApplicationWindow {
                 anchors.rightMargin: 16
                 spacing: 10
 
-                // Brand title
+                // Brand logo & title
+                Image {
+                    source: "qrc:/icons/appicon.png"
+                    sourceSize.width: 56
+                    sourceSize.height: 56
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
+                    smooth: true
+                    mipmap: true
+                }
                 Label {
                     text: "AriaFlow"
                     font.pixelSize: 17

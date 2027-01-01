@@ -18,6 +18,18 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
 
 qt_standard_project_setup(REQUIRES 6.5)
 
+set(APP_ICON_MACOS "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/AriaFlow.icns")
+set_source_files_properties(${APP_ICON_MACOS} PROPERTIES
+    MACOSX_PACKAGE_LOCATION "Resources"
+)
+
+set(APP_PLATFORM_SOURCES)
+if(APPLE AND NOT IOS)
+    list(APPEND APP_PLATFORM_SOURCES ${APP_ICON_MACOS})
+elseif(WIN32)
+    list(APPEND APP_PLATFORM_SOURCES resources/windows/ariaflow.rc)
+endif()
+
 qt_add_executable(AriaFlow
     src/main.cpp
     src/core/DownloadTask.h
@@ -33,6 +45,14 @@ qt_add_executable(AriaFlow
     src/core/TaskListModel.cpp
     src/core/AppController.h
     src/core/AppController.cpp
+    ${APP_PLATFORM_SOURCES}
+)
+
+qt_add_resources(AriaFlow "app_icons"
+    PREFIX "/icons"
+    BASE "resources/icons"
+    FILES
+        resources/icons/appicon.png
 )
 
 set_source_files_properties(qml/theme/Theme.qml
@@ -53,6 +73,7 @@ qt_add_qml_module(AriaFlow
 
 set_target_properties(AriaFlow PROPERTIES
     MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_ICON_FILE "AriaFlow.icns"
     MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.wangchaozhi.ariaflow"
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
