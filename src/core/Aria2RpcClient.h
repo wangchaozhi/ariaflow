@@ -46,10 +46,14 @@ signals:
 
 private:
     void sendRequest(const QString &method, const QJsonArray &params, const QString &tag);
+    void tryFetchTorrentCache(const QString &infoHashUpper, const QString &magnetUri, const QString &metaDir, int sourceIndex);
+    void startAria2MagnetResolve(const QString &magnetUri, const QString &metaDir);
+    static QString extractMagnetInfoHash(const QString &magnetUri);
     DownloadTask parseTask(const QJsonObject &obj) const;
     void emitMergedTasks();
 
     QNetworkAccessManager m_nam;
+    QNetworkAccessManager m_cacheNam;
     QUrl m_endpoint{QStringLiteral("http://127.0.0.1:6800/jsonrpc")};
     QString m_secret;
     int m_reqCounter = 1;
@@ -63,4 +67,5 @@ private:
     QString m_previewMetaDir;
     QTimer m_previewTimer;
     int m_previewTicks = 0;
+    quint64 m_previewSessionId = 0;
 };

@@ -1,14 +1,19 @@
 #include "Aria2RpcClient.h"
+#include "TorrentParser.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QNetworkProxyFactory>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 
 Aria2RpcClient::Aria2RpcClient(QObject *parent)
     : QObject(parent) {
+    QNetworkProxyFactory::setUseSystemConfiguration(true);
+    m_nam.setProxy(QNetworkProxy::NoProxy);
     m_previewTimer.setInterval(800);
     connect(&m_previewTimer, &QTimer::timeout, this, [this]() {
         if (m_previewGid.isEmpty()) {
@@ -146,11 +151,61 @@ void Aria2RpcClient::addTorrent(const QByteArray &torrentBytes, const QString &d
     sendRequest(QStringLiteral("aria2.addTorrent"), params, QStringLiteral("addTorrent"));
 }
 
+QString Aria2RpcClient::extractMagnetInfoHash(const QString &magnetUri) {
+    static const QRegularExpression re(QStringLiteral("xt=urn:btih:([0-9a-fA-F]{40})"), QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch m = re.match(magnetUri);
+    return m.hasMatch() ? m.captured(1).toUpper() : QString();
+}
+
 void Aria2RpcClient::resolveMagnetMetadata(const QString &magnetUri, const QString &metaDir) {
     cancelMagnetResolve();
-    if (magnetUri.trimmed().isEmpty()) {
+    const QString trimmed = magnetUri.trimmed();
+    if (trimmed.isEmpty()) {
         return;
     }
+    ++m_previewSessionId;
+    const QString infoHash = extractMagnetInfoHash(trimmed);
+    if (!infoHash.isEmpty()) {
+        tryFetchTorrentCache(infoHash, trimmed, metaDir, 0);
+    } else {
+        startAria2MagnetResolve(trimmed, metaDir);
+    }
+}
+
+void Aria2RpcClient::tryFetchTorrentCache(const QString &infoHashUpper, const QString &magnetUri, const QString &metaDir, int sourceIndex) {
+    const QStringList templates = {
+        QStringLiteral("https://itorrents.org/torrent/%1.torrent"),
+        QStringLiteral("http://itorrents.net/torrent/%1.torrent")
+    };
+    if (sourceIndex >= templates.size()) {
+        startAria2MagnetResolve(magnetUri, metaDir);
+        return;
+    }
+
+    const quint64 session = m_previewSessionId;
+    QNetworkRequest req{QUrl(templates.at(sourceIndex).arg(infoHashUpper))};
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AriaFlow/0.1"));
+    req.setTransferTimeout(6000);
+
+    QNetworkReply *reply = m_cacheNam.get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, session, infoHashUpper, magnetUri, metaDir, sourceIndex]() {
+        reply->deleteLater();
+        if (session != m_previewSessionId) {
+            return; // cancelled
+        }
+        if (reply->error() == QNetworkReply::NoError) {
+            const QByteArray bytes = reply->readAll();
+            if (TorrentParser::parseBytes(bytes).valid) {
+                emit magnetMetadataReady(bytes);
+                return;
+            }
+        }
+        tryFetchTorrentCache(infoHashUpper, magnetUri, metaDir, sourceIndex + 1);
+    });
+}
+
+void Aria2RpcClient::startAria2MagnetResolve(const QString &magnetUri, const QString &metaDir) {
     QDir().mkpath(metaDir);
     m_previewMetaDir = metaDir;
     m_previewTicks = 0;
@@ -161,12 +216,13 @@ void Aria2RpcClient::resolveMagnetMetadata(const QString &magnetUri, const QStri
     options.insert(QStringLiteral("bt-save-metadata"), QStringLiteral("true"));
 
     QJsonArray params;
-    params.append(QJsonArray{magnetUri.trimmed()});
+    params.append(QJsonArray{magnetUri});
     params.append(options);
     sendRequest(QStringLiteral("aria2.addUri"), params, QStringLiteral("previewAddUri"));
 }
 
 void Aria2RpcClient::cancelMagnetResolve() {
+    ++m_previewSessionId;
     m_previewTimer.stop();
     if (!m_previewGid.isEmpty()) {
         const QString gid = m_previewGid;
