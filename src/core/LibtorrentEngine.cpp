@@ -1,11 +1,14 @@
 #include "LibtorrentEngine.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QSet>
+#include <QStandardPaths>
 
 #ifdef ARIAFLOW_HAS_LIBTORRENT
 #include <libtorrent/add_torrent_params.hpp>
+#include <libtorrent/bencode.hpp>
 #include <libtorrent/download_priority.hpp>
 #include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/session.hpp>
@@ -50,8 +53,20 @@ struct LibtorrentEngine::Impl {
 LibtorrentEngine::LibtorrentEngine(QObject *parent)
     : QObject(parent), m_impl(std::make_unique<Impl>()) {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
-    lt::settings_pack pack;
-    pack.set_str(lt::settings_pack::user_agent, "AriaFlow/0.2 libtorrent");
+    lt::session_params sp;
+    const QString statePath = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+                              + QStringLiteral("/lt_session_state.bin");
+    QFile stateFile(statePath);
+    if (stateFile.open(QIODevice::ReadOnly)) {
+        const QByteArray raw = stateFile.readAll();
+        if (!raw.isEmpty()) {
+            sp = lt::read_session_params(lt::span<const char>(raw.constData(), raw.size()),
+                                         lt::session::save_dht_state);
+        }
+    }
+
+    lt::settings_pack &pack = sp.settings;
+    pack.set_str(lt::settings_pack::user_agent, "qBittorrent/5.0.0");
     pack.set_bool(lt::settings_pack::enable_dht, true);
     pack.set_bool(lt::settings_pack::enable_lsd, true);
     pack.set_bool(lt::settings_pack::enable_upnp, true);
@@ -60,18 +75,43 @@ LibtorrentEngine::LibtorrentEngine(QObject *parent)
     pack.set_bool(lt::settings_pack::enable_outgoing_utp, true);
     pack.set_bool(lt::settings_pack::enable_incoming_tcp, true);
     pack.set_bool(lt::settings_pack::enable_outgoing_tcp, true);
+    // Prefer TCP throughput while still keeping uTP for NAT traversal
+    pack.set_int(lt::settings_pack::mixed_mode_algorithm, lt::settings_pack::prefer_tcp);
+    // Announce concurrently to all trackers across all tiers for maximum peer discovery
+    pack.set_bool(lt::settings_pack::announce_to_all_trackers, true);
+    pack.set_bool(lt::settings_pack::announce_to_all_tiers, true);
+    pack.set_bool(lt::settings_pack::allow_multiple_connections_per_ip, true);
     pack.set_str(lt::settings_pack::dht_bootstrap_nodes,
                  "router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,dht.aelitis.com:6881");
-    pack.set_int(lt::settings_pack::connections_limit, 200);
-    pack.set_int(lt::settings_pack::active_downloads, 6);
+    pack.set_int(lt::settings_pack::connections_limit, 500);
+    pack.set_int(lt::settings_pack::connection_speed, 60);
+    pack.set_int(lt::settings_pack::max_out_request_queue, 1500);
+    pack.set_int(lt::settings_pack::max_allowed_in_request_queue, 1500);
+    pack.set_int(lt::settings_pack::request_queue_time, 3);
+    pack.set_int(lt::settings_pack::send_buffer_watermark, 2 * 1024 * 1024);
+    pack.set_int(lt::settings_pack::send_buffer_low_watermark, 512 * 1024);
+    pack.set_int(lt::settings_pack::aio_threads, 8);
+    pack.set_int(lt::settings_pack::active_downloads, 8);
     pack.set_int(lt::settings_pack::active_seeds, 4);
     pack.set_int(lt::settings_pack::alert_mask, 0);
 
-    m_impl->session = std::make_unique<lt::session>(lt::session_params(std::move(pack)));
+    m_impl->session = std::make_unique<lt::session>(std::move(sp));
 #endif
 }
 
-LibtorrentEngine::~LibtorrentEngine() = default;
+LibtorrentEngine::~LibtorrentEngine() {
+#ifdef ARIAFLOW_HAS_LIBTORRENT
+    if (m_impl && m_impl->session) {
+        const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        QDir().mkpath(dataDir);
+        const auto buf = lt::write_session_params_buf(m_impl->session->session_state(lt::session::save_dht_state));
+        QFile stateFile(dataDir + QStringLiteral("/lt_session_state.bin"));
+        if (stateFile.open(QIODevice::WriteOnly)) {
+            stateFile.write(buf.data(), static_cast<qint64>(buf.size()));
+        }
+    }
+#endif
+}
 
 bool LibtorrentEngine::isAvailable() {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
