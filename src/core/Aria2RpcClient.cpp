@@ -67,8 +67,20 @@ void Aria2RpcClient::unpauseAll() {
 
 void Aria2RpcClient::setGlobalProxy(const QString &proxyUrl) {
     QJsonObject options;
-    options.insert(QStringLiteral("all-proxy"), proxyUrl.trimmed());
+    const QString cleaned = proxyUrl.trimmed();
+    options.insert(QStringLiteral("all-proxy"), QString());
+    options.insert(QStringLiteral("http-proxy"), cleaned);
+    options.insert(QStringLiteral("https-proxy"), cleaned);
     sendRequest(QStringLiteral("aria2.changeGlobalOption"), QJsonArray{options}, QStringLiteral("changeGlobalOption"));
+}
+
+void Aria2RpcClient::setBtTrackers(const QString &trackers) {
+    if (trackers.trimmed().isEmpty()) {
+        return;
+    }
+    QJsonObject options;
+    options.insert(QStringLiteral("bt-tracker"), trackers.trimmed());
+    sendRequest(QStringLiteral("aria2.changeGlobalOption"), QJsonArray{options}, QStringLiteral("updateTrackers"));
 }
 
 void Aria2RpcClient::sendRequest(const QString &method, const QJsonArray &params, const QString &tag) {

@@ -16,6 +16,7 @@ AppController::AppController(QObject *parent)
             m_statusBanner = QStringLiteral("已连接 · ") + m_activeNodeLabel;
             if (newlyConnected) {
                 m_rpc.setGlobalProxy(m_effectiveProxyUrl);
+                m_rpc.setBtTrackers(m_trackerManager.cachedOrDefaultTrackers());
             }
         } else if (m_activeNodeId == QStringLiteral("local") && !m_processManager.isRunning() && !m_processManager.statusMessage().isEmpty()) {
             m_statusBanner = m_processManager.statusMessage();
@@ -55,10 +56,17 @@ AppController::AppController(QObject *parent)
         emit engineInstallChanged();
         emit toastMessage(msg);
         if (success) {
-            m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl);
+            m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl, m_trackerManager.cachedOrDefaultTrackers());
             m_rpc.refreshAll();
         }
         emit stateChanged();
+    });
+
+    connect(&m_trackerManager, &BtTrackerManager::trackersUpdated, this, [this](const QString &trackers, int count) {
+        if (m_rpcConnected) {
+            m_rpc.setBtTrackers(trackers);
+        }
+        emit toastMessage(QStringLiteral("已自动更新 %1 个 BT Tracker 节点").arg(count));
     });
 
     QSettings settings;
@@ -71,8 +79,9 @@ AppController::AppController(QObject *parent)
 
 void AppController::initialize() {
     resolveAndApplyProxy(false);
-    m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl);
+    m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl, m_trackerManager.cachedOrDefaultTrackers());
     switchToLocalNode();
+    m_trackerManager.fetchLatestTrackers();
     m_pollTimer.start();
 }
 
@@ -112,10 +121,17 @@ void AppController::setProxyConfig(const QString &mode, const QString &manualUrl
         emit engineInstallChanged();
         emit toastMessage(msg);
         if (success) {
-            m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl);
+            m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl, m_trackerManager.cachedOrDefaultTrackers());
             m_rpc.refreshAll();
         }
         emit stateChanged();
+    });
+
+    connect(&m_trackerManager, &BtTrackerManager::trackersUpdated, this, [this](const QString &trackers, int count) {
+        if (m_rpcConnected) {
+            m_rpc.setBtTrackers(trackers);
+        }
+        emit toastMessage(QStringLiteral("已自动更新 %1 个 BT Tracker 节点").arg(count));
     });
 
     QSettings settings;

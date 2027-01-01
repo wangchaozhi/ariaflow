@@ -2,6 +2,7 @@
 
 #include "SystemProxyHelper.h"
 #include "Aria2EngineInstaller.h"
+#include "BtTrackerManager.h"
 
 class TestSystemProxy : public QObject {
     Q_OBJECT
@@ -10,6 +11,7 @@ private slots:
     void testNormalizeManualProxy();
     void testFromNetworkProxy();
     void testEngineCandidatePriority();
+    void testBtTrackerParsing();
 };
 
 void TestSystemProxy::testNormalizeManualProxy() {
@@ -49,6 +51,20 @@ void TestSystemProxy::testEngineCandidatePriority() {
     QVERIFY(candidates.size() >= 2);
     QCOMPARE(candidates.at(0), Aria2EngineInstaller::bundledBinaryPath());
     QCOMPARE(candidates.at(1), Aria2EngineInstaller::managedBinaryPath());
+}
+
+void TestSystemProxy::testBtTrackerParsing() {
+    QVERIFY(!BtTrackerManager::defaultTrackers().isEmpty());
+    const QString raw = QStringLiteral(
+        "# comment\n"
+        "udp://tracker.opentrackr.org:1337/announce\n"
+        "\n"
+        "  https://tracker.gbitt.info:443/announce  \n"
+        "udp://tracker.opentrackr.org:1337/announce\n"
+        "invalid-line\n"
+    );
+    QCOMPARE(BtTrackerManager::parseTrackersText(raw),
+             QStringLiteral("udp://tracker.opentrackr.org:1337/announce,https://tracker.gbitt.info:443/announce"));
 }
 
 QTEST_GUILESS_MAIN(TestSystemProxy)

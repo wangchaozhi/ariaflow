@@ -13,7 +13,10 @@ public:
     explicit Aria2ProcessManager(QObject *parent = nullptr);
     ~Aria2ProcessManager() override;
 
-    bool startLocalDaemon(int rpcPort = 6800, const QString &secret = QString(), const QString &proxyUrl = QString());
+    bool startLocalDaemon(int rpcPort = 6800,
+                          const QString &secret = QString(),
+                          const QString &proxyUrl = QString(),
+                          const QString &btTrackers = QString());
     void stopLocalDaemon();
     bool isRunning() const;
     QString binaryPath() const { return m_binaryPath; }

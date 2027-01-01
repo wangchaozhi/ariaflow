@@ -33,11 +33,15 @@ QString Aria2ProcessManager::findAria2Binary() const {
     return {};
 }
 
-bool Aria2ProcessManager::startLocalDaemon(int rpcPort, const QString &secret, const QString &proxyUrl) {
+bool Aria2ProcessManager::startLocalDaemon(int rpcPort,
+                                           const QString &secret,
+                                           const QString &proxyUrl,
+                                           const QString &btTrackers) {
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     Q_UNUSED(rpcPort);
     Q_UNUSED(secret);
     Q_UNUSED(proxyUrl);
+    Q_UNUSED(btTrackers);
     m_statusMessage = QStringLiteral("移动端默认连接远程 RPC 节点");
     emit daemonStatusChanged(false, m_statusMessage);
     return false;
@@ -64,13 +68,29 @@ bool Aria2ProcessManager::startLocalDaemon(int rpcPort, const QString &secret, c
         QStringLiteral("--continue=true"),
         QStringLiteral("--max-concurrent-downloads=5"),
         QStringLiteral("--split=16"),
-        QStringLiteral("--max-connection-per-server=16")
+        QStringLiteral("--max-connection-per-server=16"),
+        QStringLiteral("--enable-dht=true"),
+        QStringLiteral("--enable-dht6=false"),
+        QStringLiteral("--dht-listen-port=6881-6999"),
+        QStringLiteral("--listen-port=6881-6999"),
+        QStringLiteral("--dht-entry-point=dht.transmissionbt.com:6881"),
+        QStringLiteral("--bt-enable-lpd=true"),
+        QStringLiteral("--enable-peer-exchange=true"),
+        QStringLiteral("--bt-max-peers=128"),
+        QStringLiteral("--bt-request-peer-speed-limit=10M"),
+        QStringLiteral("--bt-save-metadata=true"),
+        QStringLiteral("--follow-torrent=true"),
+        QStringLiteral("--seed-time=0")
     };
     if (!secret.isEmpty()) {
         args.append(QStringLiteral("--rpc-secret=%1").arg(secret));
     }
     if (!proxyUrl.trimmed().isEmpty()) {
-        args.append(QStringLiteral("--all-proxy=%1").arg(proxyUrl.trimmed()));
+        args.append(QStringLiteral("--http-proxy=%1").arg(proxyUrl.trimmed()));
+        args.append(QStringLiteral("--https-proxy=%1").arg(proxyUrl.trimmed()));
+    }
+    if (!btTrackers.trimmed().isEmpty()) {
+        args.append(QStringLiteral("--bt-tracker=%1").arg(btTrackers.trimmed()));
     }
 
     m_process.start(m_binaryPath, args);

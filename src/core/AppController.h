@@ -7,6 +7,7 @@
 #include "Aria2EngineInstaller.h"
 #include "Aria2ProcessManager.h"
 #include "Aria2RpcClient.h"
+#include "BtTrackerManager.h"
 #include "TaskListModel.h"
 
 class AppController : public QObject {
@@ -78,6 +79,7 @@ private:
     Aria2RpcClient m_rpc;
     Aria2ProcessManager m_processManager;
     Aria2EngineInstaller m_installer;
+    BtTrackerManager m_trackerManager;
     QTimer m_pollTimer;
 
     bool m_rpcConnected = false;

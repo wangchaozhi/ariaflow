@@ -25,6 +25,8 @@ add_executable(ariaflow_proxy_tests
     ../src/core/SystemProxyHelper.cpp
     ../src/core/Aria2EngineInstaller.h
     ../src/core/Aria2EngineInstaller.cpp
+    ../src/core/BtTrackerManager.h
+    ../src/core/BtTrackerManager.cpp
 )
 
 target_include_directories(ariaflow_proxy_tests PRIVATE

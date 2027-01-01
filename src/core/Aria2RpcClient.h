@@ -27,6 +27,7 @@ public:
     void pauseAll();
     void unpauseAll();
     void setGlobalProxy(const QString &proxyUrl);
+    void setBtTrackers(const QString &trackers);
 
 signals:
     void connectionStateChanged(bool connected, const QString &message);
