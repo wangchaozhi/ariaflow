@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AriaFlow Companion</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="AriaFlow" class="logo" />
+        <div>
+          <div class="title">AriaFlow</div>
+          <div class="subtitle">浏览器下载接管扩展</div>
+        </div>
+      </div>
+      <span id="statusPill" class="pill pending">检测中...</span>
+    </header>
+
+    <section class="card">
+      <label class="label">快速推送链接</label>
+      <div class="row">
+        <input id="quickUrl" type="text" placeholder="粘贴 HTTP / HTTPS / Magnet 链接..." />
+        <button id="sendBtn" class="btn primary">推送</button>
+      </div>
+      <div id="sendFeedback" class="hint"></div>
+    </section>
+
+    <section class="card">
+      <label class="label">连接模式</label>
+      <div class="segmented">
+        <button id="modeBridge" class="seg-btn active" type="button">AriaFlow 桌面桥接</button>
+        <button id="modeRpc" class="seg-btn" type="button">直连 aria2 RPC</button>
+      </div>
+
+      <div id="bridgeFields" class="fields">
+        <label class="label">桥接地址</label>
+        <input id="bridgeUrl" type="text" placeholder="http://127.0.0.1:16800" />
+        <label class="label">配对令牌（在 AriaFlow「限速与高级设置」中复制）</label>
+        <input id="bridgeToken" type="password" placeholder="粘贴 32 位配对 Token" />
+      </div>
+
+      <div id="rpcFields" class="fields hidden">
+        <label class="label">aria2 JSON-RPC 地址</label>
+        <input id="rpcUrl" type="text" placeholder="http://192.168.1.100:6800/jsonrpc" />
+        <label class="label">RPC Secret（可选）</label>
+        <input id="rpcSecret" type="password" placeholder="留空表示无密钥" />
+      </div>
+
+      <div class="toggle-row">
+        <label class="checkbox-label">
+          <input id="autoIntercept" type="checkbox" />
+          <span>自动接管浏览器下载</span>
+        </label>
+        <div class="size-box">
+          <span>大于</span>
+          <input id="minSizeMB" type="number" min="0" max="10240" value="10" />
+          <span>MB</span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="testBtn" class="btn secondary" type="button">测试连接</button>
+        <button id="saveBtn" class="btn primary" type="button">保存设置</button>
+      </div>
+    </section>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

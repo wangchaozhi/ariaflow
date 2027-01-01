@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag, e.g. v0.1.0 (defaults to v0.1.0-build.<run_number>)'
+        description: 'Release tag, e.g. v0.2.0 (defaults to v0.2.0-build.<run_number>)'
         required: false
         default: ''
       publish:
@@ -44,14 +44,14 @@ jobs:
             TAG="${INPUT_TAG}"
             SHOULD_PUBLISH="${INPUT_PUBLISH}"
           else
-            TAG="v0.1.0-build.${RUN_NUMBER}"
+            TAG="v0.2.0-build.${RUN_NUMBER}"
             SHOULD_PUBLISH="${INPUT_PUBLISH}"
           fi
 
           if [[ "${TAG}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
             VER="${BASH_REMATCH[1]}"
           else
-            VER="0.1.0"
+            VER="0.2.0"
           fi
 
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
@@ -80,6 +80,7 @@ jobs:
           host: 'mac'
           target: 'desktop'
           arch: 'clang_64'
+          modules: 'qtwebsockets'
           cache: true
 
       - name: Configure, build and test Release
@@ -157,6 +158,7 @@ jobs:
           host: 'windows'
           target: 'desktop'
           arch: 'win64_msvc2022_64'
+          modules: 'qtwebsockets'
           cache: true
 
       - name: Configure, build and test Release
@@ -193,6 +195,7 @@ jobs:
             "$distDir/vcruntime140.dll",
             "$distDir/vcruntime140_1.dll",
             "$distDir/msvcp140.dll",
+            "$distDir/Qt6WebSockets.dll",
             "$distDir/sqldrivers/qsqlite.dll",
             "$distDir/tls/qschannelbackend.dll"
           )
@@ -304,6 +307,7 @@ jobs:
           host: 'linux'
           target: 'desktop'
           arch: 'linux_gcc_64'
+          modules: 'qtwebsockets'
           cache: true
 
       - name: Configure, build and test Release
@@ -349,9 +353,6 @@ jobs:
           export EXTRA_QT_PLUGINS="tls;platformthemes;imageformats;xcbglintegrations;wayland-shell-integration;wayland-decoration-client;wayland-graphics-integration-client"
           export PATH="${PWD}/tools:${PATH}"
 
-          # Qt 6.6+ ships optional SQL drivers (e.g. libqsqlmimer.so -> libmimerapi.so) that
-          # linuxdeploy-plugin-qt tries to deploy automatically whenever Qt6::Sql is linked.
-          # Temporarily stash non-SQLite drivers so only libqsqlite.so is bundled, then restore.
           SQL_BACKUP="$(mktemp -d)"
           restore_sql_drivers() {
             if [ -d "${SQL_BACKUP}" ]; then
@@ -379,7 +380,6 @@ jobs:
 
           test -f AppDir/usr/plugins/sqldrivers/libqsqlite.so
 
-          # Verify zero unresolved shared libraries inside AppDir
           MISSING=0
           for bin in AppDir/usr/bin/ariaflow AppDir/usr/bin/aria2c AppDir/usr/plugins/sqldrivers/libqsqlite.so; do
             if [ -f "${bin}" ]; then
@@ -392,7 +392,6 @@ jobs:
           done
           if [ "${MISSING}" -ne 0 ]; then exit 1; fi
 
-          # Produce final AppImage
           tools/linuxdeploy-x86_64.AppImage \
             --appdir AppDir \
             --output appimage
@@ -427,9 +426,279 @@ jobs:
           name: ariaflow-linux-x86_64
           path: release_out/*
 
+  package-android:
+    name: Package Android (arm64-v8a APK)
+    needs: prepare
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+      QT_VERSION: '6.10.0'
+      ANDROID_ABI: 'arm64-v8a'
+      ANDROID_PLATFORM: 'android-35'
+      ANDROID_NDK_VERSION: '27.2.12479018'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK & NDK
+        run: |
+          set -euo pipefail
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}"
+          yes | sdkmanager --licenses >/dev/null || true
+          echo "ANDROID_SDK_ROOT=${ANDROID_HOME}" >> "${GITHUB_ENV}"
+          echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "${GITHUB_ENV}"
+
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+
+      - name: Cache Qt Android
+        id: cache-qt-android
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/Qt
+          key: qt-v1-ariaflow-android-${{ env.QT_VERSION }}-linux_gcc_64-android_arm64_v8a-ws
+
+      - name: Install Qt Android
+        if: steps.cache-qt-android.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install --upgrade pip aqtinstall
+          python -m aqt install-qt linux desktop "${QT_VERSION}" linux_gcc_64 -O "${RUNNER_TEMP}/Qt"
+          python -m aqt install-qt linux android "${QT_VERSION}" android_arm64_v8a -m qtwebsockets -O "${RUNNER_TEMP}/Qt"
+
+      - name: Configure and build Android APK
+        run: |
+          set -euo pipefail
+          QT_ANDROID_ROOT="${RUNNER_TEMP}/Qt/${QT_VERSION}/android_arm64_v8a"
+          QT_HOST_ROOT="${RUNNER_TEMP}/Qt/${QT_VERSION}/gcc_64"
+          "${QT_ANDROID_ROOT}/bin/qt-cmake" \
+            -S . \
+            -B build-android-arm64 \
+            -G Ninja \
+            -DANDROID_SDK_ROOT="${ANDROID_SDK_ROOT}" \
+            -DANDROID_NDK_ROOT="${ANDROID_NDK_ROOT}" \
+            -DANDROID_ABI="${ANDROID_ABI}" \
+            -DANDROID_PLATFORM="${ANDROID_PLATFORM}" \
+            -DQT_HOST_PATH="${QT_HOST_ROOT}" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DARIAFLOW_VERSION="${APP_VERSION}" \
+            -DARIAFLOW_BUILD_TESTS=OFF
+          cmake --build build-android-arm64 --parallel
+
+      - name: Sign and verify Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          apk="$(find build-android-arm64/android-build -type f -name '*.apk' -print -quit)"
+          if [ -z "${apk}" ]; then
+            echo "ERROR: APK not found under build-android-arm64/android-build" >&2
+            exit 1
+          fi
+
+          keystore="${RUNNER_TEMP}/ariaflow-release.keystore"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "Signing APK with repository ANDROID_KEYSTORE_BASE64 secret..."
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${keystore}"
+            ks_pass="${ANDROID_KEYSTORE_PASSWORD}"
+            ks_alias="${ANDROID_KEY_ALIAS}"
+            key_pass="${ANDROID_KEY_PASSWORD}"
+          else
+            echo "ANDROID_KEYSTORE_BASE64 secret not set; generating self-signed signing key so APK is directly installable."
+            ks_pass="ariaflow-selfsigned"
+            ks_alias="ariaflow"
+            key_pass="ariaflow-selfsigned"
+            keytool -genkeypair -v \
+              -keystore "${keystore}" \
+              -storetype PKCS12 \
+              -storepass "${ks_pass}" \
+              -alias "${ks_alias}" \
+              -keypass "${key_pass}" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=AriaFlow, OU=OpenSource, O=AriaFlow, C=CN"
+          fi
+
+          apksigner="$(ls -d "${ANDROID_SDK_ROOT}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
+          if [ -z "${apksigner}" ]; then
+            echo "ERROR: apksigner not found under ${ANDROID_SDK_ROOT}/build-tools" >&2
+            exit 1
+          fi
+
+          "${apksigner}" sign \
+            --ks "${keystore}" \
+            --ks-pass "pass:${ks_pass}" \
+            --ks-key-alias "${ks_alias}" \
+            --key-pass "pass:${key_pass}" \
+            "${apk}"
+
+          "${apksigner}" verify --verbose "${apk}"
+          rm -f "${keystore}" "${apk}.idsig"
+
+          mkdir -p release_out
+          cp "${apk}" "release_out/AriaFlow-${RELEASE_TAG}-android-arm64.apk"
+
+      - name: Upload Android release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ariaflow-android-arm64
+          path: release_out/*.apk
+
+  package-ios:
+    name: Package iOS (${{ matrix.target.name }})
+    needs: prepare
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - name: simulator-x86_64
+            sysroot: iphonesimulator
+            arch: x86_64
+            package: zip
+          - name: device-arm64
+            sysroot: iphoneos
+            arch: arm64
+            package: ipa
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+      QT_VERSION: '6.10.0'
+      IOS_TARGET_NAME: ${{ matrix.target.name }}
+      IOS_SYSROOT: ${{ matrix.target.sysroot }}
+      IOS_ARCH: ${{ matrix.target.arch }}
+      IOS_PACKAGE: ${{ matrix.target.package }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk "${IOS_SYSROOT}" --show-sdk-version
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Cache Qt iOS
+        id: cache-qt-ios
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/Qt
+          key: qt-v1-ariaflow-ios-${{ env.QT_VERSION }}-macos-ios-ws
+
+      - name: Install Qt iOS
+        if: steps.cache-qt-ios.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install --upgrade pip aqtinstall
+          python -m aqt install-qt mac desktop "${QT_VERSION}" clang_64 -O "${RUNNER_TEMP}/Qt"
+          python -m aqt install-qt mac ios "${QT_VERSION}" ios -m qtwebsockets -O "${RUNNER_TEMP}/Qt"
+
+      - name: Configure and build iOS app
+        run: |
+          set -euo pipefail
+          QT_IOS_ROOT="${RUNNER_TEMP}/Qt/${QT_VERSION}/ios"
+          QT_HOST_ROOT="${RUNNER_TEMP}/Qt/${QT_VERSION}/macos"
+          "${QT_IOS_ROOT}/bin/qt-cmake" \
+            -S . \
+            -B build-ios \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DQT_HOST_PATH="${QT_HOST_ROOT}" \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT="${IOS_SYSROOT}" \
+            -DCMAKE_OSX_ARCHITECTURES="${IOS_ARCH}" \
+            -DARIAFLOW_VERSION="${APP_VERSION}" \
+            -DARIAFLOW_BUILD_TESTS=OFF
+          cmake --build build-ios --parallel
+
+      - name: Package iOS artifact
+        run: |
+          set -euo pipefail
+          mkdir -p release_out
+          app_path="$(find build-ios -type d -name 'AriaFlow.app' -print -quit)"
+          if [ -z "${app_path}" ]; then
+            echo "ERROR: iOS AriaFlow.app bundle not found" >&2
+            exit 1
+          fi
+          codesign --force --deep --sign - "${app_path}"
+          case "${IOS_PACKAGE}" in
+            ipa)
+              staging="$(mktemp -d)"
+              mkdir -p "${staging}/Payload"
+              cp -R "${app_path}" "${staging}/Payload/"
+              (cd "${staging}" && zip -qry "${GITHUB_WORKSPACE}/release_out/AriaFlow-${RELEASE_TAG}-ios-${IOS_TARGET_NAME}.ipa" Payload)
+              ;;
+            zip)
+              ditto -c -k --sequesterRsrc --keepParent "${app_path}" "release_out/AriaFlow-${RELEASE_TAG}-ios-${IOS_TARGET_NAME}.zip"
+              ;;
+            *)
+              echo "Unknown IOS_PACKAGE=${IOS_PACKAGE}" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Upload iOS release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ariaflow-ios-${{ matrix.target.name }}
+          path: |
+            release_out/*.ipa
+            release_out/*.zip
+
+  package-extension:
+    name: Package Browser Extension (MV3)
+    needs: prepare
+    runs-on: ubuntu-22.04
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Zip browser extension
+        run: |
+          set -euo pipefail
+          mkdir -p release_out
+          zip -qry "release_out/AriaFlow-${RELEASE_TAG}-browser-extension.zip" browser-extension
+
+      - name: Upload browser extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ariaflow-browser-extension
+          path: release_out/*.zip
+
   release:
     name: Publish GitHub Release
-    needs: [prepare, package-macos, package-windows, package-linux]
+    needs: [prepare, package-macos, package-windows, package-linux, package-android, package-ios, package-extension]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-22.04
     env:
@@ -502,28 +771,36 @@ jobs:
               ## AriaFlow {tag}
 
               ### 中文说明
-              开箱即用的跨平台轻量下载器发行版，**已完整打包全部运行库与下载引擎，无需额外安装依赖或手动下载 `aria2c`**：
-              - **内置 `aria2c` 引擎（全平台）**：开箱即可使用 HTTP / HTTPS / FTP / BitTorrent / Magnet 多线程下载。
-              - **内置 `libtorrent` 双引擎（macOS / Linux）**：原生支持 uTP / DHT / PEX 高速 BT 下载与代理热切换。
-              - **零外部依赖**：已内置 Qt 6 运行时、QML 模块、SQLite / TLS 插件与 MSVC C++ 运行库（Windows 无需安装 `vc_redist`）。
+              开箱即用的跨平台全端轻量下载器发行版（**macOS / Windows / Linux / Android / iOS + 浏览器扩展**），**桌面端已完整打包全部运行库与下载引擎，移动端内置本机 HTTP/HTTPS 断点续传引擎并支持多台远程 NAS 无缝管理**：
+              - **WebSocket 实时事件推送**：自动连接 `ws://` / `wss://` 推送通道，任务状态秒级响应并降低空闲轮询功耗。
+              - **剪贴板监听 + 浏览器伴侣扩展（Manifest V3）**：复制磁力/直链自动弹出快捷新建提示；桌面端内置安全配对桥接，配合 Chrome / Edge / Firefox 扩展实现右键与下载自动接管。
+              - **全局/定时限速计划 + 实时速度曲线**：支持跨零点时段限速与 60 秒实时上下行带宽曲线图。
+              - **多节点 NAS 管理 & 移动端原生体验**：支持保存和一键切换多台远程 NAS 节点；Android 支持内置断点续传下载与前台服务后台保活通知；iOS 下载目录直接暴露到 Apple「文件」App。
 
               #### 下载包说明
-              - **macOS 14+ (Apple Silicon / arm64)**：`AriaFlow-{tag}-macos-arm64.dmg`（推荐，拖入「应用程序」即可）或 `.zip`。若首次打开提示“无法验证开发者”，在终端执行一次 `xattr -cr /Applications/AriaFlow.app` 后打开即可。
-              - **Windows (x64 绿色便携版)**：`AriaFlow-{tag}-windows-x64.zip`，解压后直接双击 `AriaFlow.exe` 运行。
-              - **Linux (x86_64 AppImage)**：`AriaFlow-{tag}-linux-x86_64.AppImage`，赋予执行权限（`chmod +x`）后直接运行。
+              - **macOS 14+ (Apple Silicon / arm64)**：`AriaFlow-{tag}-macos-arm64.dmg`（推荐）或 `.zip`。若首次打开提示“无法验证开发者”，终端执行一次 `xattr -cr /Applications/AriaFlow.app` 即可。
+              - **Windows (x64 绿色便携版)**：`AriaFlow-{tag}-windows-x64.zip`，解压后直接双击 `AriaFlow.exe` 运行（无需安装 `vc_redist`）。
+              - **Linux (x86_64 AppImage)**：`AriaFlow-{tag}-linux-x86_64.AppImage`，赋予执行权限后直接运行。
+              - **Android (arm64-v8a)**：`AriaFlow-{tag}-android-arm64.apk`，已签名可直接安装。
+              - **iOS (arm64 IPA / Simulator)**：`AriaFlow-{tag}-ios-device-arm64.ipa`（适用于 AltStore / SideStore / TrollStore / 自签名安装）与 `AriaFlow-{tag}-ios-simulator-x86_64.zip`。
+              - **浏览器伴侣扩展 (Chrome / Edge / Firefox)**：`AriaFlow-{tag}-browser-extension.zip`，解压后在浏览器扩展管理页加载已解压扩展程序即可。
 
               ---
 
               ### English Release Notes
-              Self-contained, open-and-use cross-platform download manager — **zero extra downloads or runtime installation required**:
-              - **Bundled `aria2c` engine (all platforms)**: Ready immediately for multi-connection HTTP/HTTPS/FTP/BitTorrent/Magnet downloads.
-              - **Bundled `libtorrent` dual engine (macOS / Linux)**: Native uTP / DHT / PEX BitTorrent engine with live proxy switching.
-              - **Zero external dependencies**: Bundles Qt 6 runtime, QML modules, SQLite & TLS plugins, and MSVC CRT DLLs (no `vc_redist` needed on Windows).
+              Self-contained, open-and-use cross-platform download manager (**macOS / Windows / Linux / Android / iOS + Browser Extension**):
+              - **WebSocket Real-Time Event Push**: Connects over `ws://` / `wss://` for instant task notifications and reduced idle polling overhead.
+              - **Clipboard Link Monitor & Manifest V3 Browser Extension**: Detects copied download/magnet links with a non-intrusive quick-add banner; includes a token-authenticated localhost bridge and Chrome/Edge/Firefox companion extension.
+              - **Speed Limit Scheduler & Live Bandwidth Chart**: Global limits, overnight-capable scheduled speed windows, and a 60-second real-time download/upload sparkline graph.
+              - **Multi-Node NAS Profiles & Native Mobile**: Save and switch across multiple remote NAS nodes; Android & iOS include a built-in resumable HTTP/HTTPS download engine, Android foreground keep-alive notification service, and iOS Files app (`UIFileSharingEnabled`) integration.
 
               #### Packages
-              - **macOS 14+ (Apple Silicon / arm64)**: `AriaFlow-{tag}-macos-arm64.dmg` (drag to `Applications`) or `.zip`. If Gatekeeper prompts on first launch for an ad-hoc signed build, run `xattr -cr /Applications/AriaFlow.app` once.
+              - **macOS 14+ (Apple Silicon / arm64)**: `AriaFlow-{tag}-macos-arm64.dmg` or `.zip` (run `xattr -cr /Applications/AriaFlow.app` once if Gatekeeper prompts).
               - **Windows (x64 Portable)**: `AriaFlow-{tag}-windows-x64.zip` — extract and launch `AriaFlow.exe`.
               - **Linux (x86_64 AppImage)**: `AriaFlow-{tag}-linux-x86_64.AppImage` — `chmod +x` and run directly.
+              - **Android (arm64-v8a)**: `AriaFlow-{tag}-android-arm64.apk` — signed and ready to install.
+              - **iOS**: `AriaFlow-{tag}-ios-device-arm64.ipa` (for AltStore / SideStore / TrollStore / self-signing) & `AriaFlow-{tag}-ios-simulator-x86_64.zip`.
+              - **Browser Companion Extension (MV3)**: `AriaFlow-{tag}-browser-extension.zip` — unpack and load in Chrome, Edge, or Firefox.
           """).rstrip() + details + compare + "\n"
           with open("release_notes.md", "w", encoding="utf-8") as f:
               f.write(notes)

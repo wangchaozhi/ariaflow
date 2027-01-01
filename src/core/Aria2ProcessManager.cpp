@@ -5,7 +5,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
 #include <QProcessEnvironment>
+#endif
 #include <QStandardPaths>
 
 namespace {

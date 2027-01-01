@@ -21,6 +21,7 @@ public:
     static bool isLibtorrentGid(const QString &gid) { return gid.startsWith(QStringLiteral("lt:")); }
 
     void setProxy(const QString &proxyUrl);
+    void setGlobalSpeedLimits(qint64 maxDownloadBytesPerSec, qint64 maxUploadBytesPerSec);
     void addTrackers(const QStringList &trackers);
 
     bool addTorrentBytes(const QByteArray &torrentBytes,

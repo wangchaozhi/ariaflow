@@ -10,7 +10,7 @@
 #include <QRegularExpression>
 
 #ifndef ARIAFLOW_VERSION
-#define ARIAFLOW_VERSION "0.1.0"
+#define ARIAFLOW_VERSION "0.2.0"
 #endif
 
 namespace {
@@ -61,6 +61,132 @@ Aria2RpcClient::Aria2RpcClient(QObject *parent)
                     QStringLiteral("previewStatus"),
                     m_previewSessionId);
     });
+
+#ifdef ARIAFLOW_HAS_WEBSOCKETS
+    m_ws.setProxy(QNetworkProxy::NoProxy);
+    m_wsReconnectTimer.setSingleShot(true);
+    connect(&m_wsReconnectTimer, &QTimer::timeout, this, &Aria2RpcClient::connectWebSocket);
+
+    connect(&m_ws, &QWebSocket::connected, this, [this]() {
+        m_wsReconnectMs = 1500;
+        if (!m_wsConnected) {
+            m_wsConnected = true;
+            emit webSocketStateChanged(true);
+        }
+    });
+
+    connect(&m_ws, &QWebSocket::disconnected, this, [this]() {
+        if (m_wsConnected) {
+            m_wsConnected = false;
+            emit webSocketStateChanged(false);
+        }
+        scheduleWebSocketReconnect();
+    });
+
+    connect(&m_ws, &QWebSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
+        if (m_wsConnected) {
+            m_wsConnected = false;
+            emit webSocketStateChanged(false);
+        }
+        scheduleWebSocketReconnect();
+    });
+
+    connect(&m_ws, &QWebSocket::textMessageReceived, this, [this](const QString &message) {
+        const QJsonDocument doc = QJsonDocument::fromJson(message.toUtf8());
+        if (!doc.isObject()) {
+            return;
+        }
+        QString gid;
+        const QString event = parseNotificationEvent(doc.object(), gid);
+        if (!event.isEmpty()) {
+            emit taskNotificationReceived(event, gid);
+            refreshAll();
+        }
+    });
+#endif
+}
+
+Aria2RpcClient::~Aria2RpcClient() {
+    disconnectWebSocket();
+}
+
+bool Aria2RpcClient::isWebSocketSupported() {
+#ifdef ARIAFLOW_HAS_WEBSOCKETS
+    return true;
+#else
+    return false;
+#endif
+}
+
+QUrl Aria2RpcClient::deriveWebSocketUrl(const QUrl &httpEndpoint) {
+    if (!httpEndpoint.isValid() || httpEndpoint.host().isEmpty()) {
+        return {};
+    }
+    QUrl wsUrl = httpEndpoint;
+    const QString scheme = wsUrl.scheme().toLower();
+    if (scheme == QStringLiteral("https")) {
+        wsUrl.setScheme(QStringLiteral("wss"));
+    } else if (scheme == QStringLiteral("http")) {
+        wsUrl.setScheme(QStringLiteral("ws"));
+    } else if (scheme != QStringLiteral("ws") && scheme != QStringLiteral("wss")) {
+        return {};
+    }
+    return wsUrl;
+}
+
+QString Aria2RpcClient::parseNotificationEvent(const QJsonObject &obj, QString &outGid) {
+    outGid.clear();
+    const QString method = obj.value(QStringLiteral("method")).toString().trimmed();
+    if (!method.startsWith(QStringLiteral("aria2.on"))) {
+        return {};
+    }
+    const QJsonArray params = obj.value(QStringLiteral("params")).toArray();
+    if (!params.isEmpty() && params.first().isObject()) {
+        outGid = params.first().toObject().value(QStringLiteral("gid")).toString().trimmed();
+    }
+    return method;
+}
+
+void Aria2RpcClient::disconnectWebSocket() {
+#ifdef ARIAFLOW_HAS_WEBSOCKETS
+    m_wsReconnectTimer.stop();
+    if (m_ws.state() != QAbstractSocket::UnconnectedState) {
+        m_ws.abort();
+    }
+    if (m_wsConnected) {
+        m_wsConnected = false;
+        emit webSocketStateChanged(false);
+    }
+#endif
+}
+
+void Aria2RpcClient::connectWebSocket() {
+#ifdef ARIAFLOW_HAS_WEBSOCKETS
+    if (!m_endpoint.isValid() || m_endpoint.isEmpty()) {
+        return;
+    }
+    const QUrl wsUrl = deriveWebSocketUrl(m_endpoint);
+    if (!wsUrl.isValid() || wsUrl.isEmpty()) {
+        return;
+    }
+    if (m_ws.state() == QAbstractSocket::ConnectedState ||
+        m_ws.state() == QAbstractSocket::ConnectingState) {
+        return;
+    }
+    m_ws.open(wsUrl);
+#endif
+}
+
+void Aria2RpcClient::scheduleWebSocketReconnect() {
+#ifdef ARIAFLOW_HAS_WEBSOCKETS
+    if (!m_endpoint.isValid() || m_endpoint.isEmpty()) {
+        return;
+    }
+    if (!m_wsReconnectTimer.isActive()) {
+        m_wsReconnectTimer.start(m_wsReconnectMs);
+        m_wsReconnectMs = qMin(m_wsReconnectMs * 2, 30000);
+    }
+#endif
 }
 
 void Aria2RpcClient::setExternalNetworkProxy(const QNetworkProxy &proxy) {
@@ -69,6 +195,7 @@ void Aria2RpcClient::setExternalNetworkProxy(const QNetworkProxy &proxy) {
 
 void Aria2RpcClient::setEndpoint(const QUrl &url, const QString &secret) {
     cancelMagnetResolve();
+    disconnectWebSocket();
     ++m_endpointGeneration;
     m_endpoint = url;
     m_secret = secret;
@@ -77,8 +204,14 @@ void Aria2RpcClient::setEndpoint(const QUrl &url, const QString &secret) {
     m_activeTasks.clear();
     m_waitingTasks.clear();
     m_stoppedTasks.clear();
+#ifdef ARIAFLOW_HAS_WEBSOCKETS
+    m_wsReconnectMs = 1500;
+#endif
     emit connectionStateChanged(false, QStringLiteral("正在连接 RPC..."));
     emitMergedTasks();
+    if (m_endpoint.isValid() && !m_endpoint.isEmpty()) {
+        connectWebSocket();
+    }
 }
 
 QJsonObject Aria2RpcClient::buildMulticallEntry(const QString &method, const QJsonArray &params) const {
@@ -143,10 +276,8 @@ void Aria2RpcClient::refreshAll() {
         }
 
         if (reply->error() != QNetworkReply::NoError || !root.contains(QStringLiteral("result"))) {
-            const bool wasConnected = m_connected;
             m_connected = false;
             emit connectionStateChanged(false, reply->errorString().isEmpty() ? QStringLiteral("无效 RPC 响应") : reply->errorString());
-            Q_UNUSED(wasConnected);
             return;
         }
 
@@ -155,7 +286,6 @@ void Aria2RpcClient::refreshAll() {
             return;
         }
 
-        // Check if sub-calls returned Unauthorized
         if (results.at(0).isObject() && results.at(0).toObject().contains(QStringLiteral("code"))) {
             const QString subMsg = results.at(0).toObject().value(QStringLiteral("message")).toString();
             if (subMsg.contains(QStringLiteral("Unauthorized"), Qt::CaseInsensitive)) {
@@ -168,9 +298,9 @@ void Aria2RpcClient::refreshAll() {
         if (!m_connected) {
             m_connected = true;
             emit connectionStateChanged(true, QStringLiteral("Connected"));
+            connectWebSocket();
         }
 
-        // 0: getGlobalStat -> wrapped in 1-element array by system.multicall
         if (results.at(0).isArray() && !results.at(0).toArray().isEmpty()) {
             const QJsonObject obj = results.at(0).toArray().first().toObject();
             emit globalStatUpdated(
@@ -255,6 +385,7 @@ void Aria2RpcClient::unpauseAll() {
 }
 
 void Aria2RpcClient::shutdown() {
+    disconnectWebSocket();
     if (!m_connected || !m_endpoint.isValid() || m_endpoint.isEmpty()) {
         return;
     }
@@ -269,6 +400,15 @@ void Aria2RpcClient::setGlobalProxy(const QString &proxyUrl, const QString &noPr
     options.insert(QStringLiteral("https-proxy"), cleaned);
     options.insert(QStringLiteral("ftp-proxy"), cleaned);
     options.insert(QStringLiteral("no-proxy"), noProxy.trimmed());
+    sendRequest(QStringLiteral("aria2.changeGlobalOption"), QJsonArray{options}, QStringLiteral("changeGlobalOption"));
+}
+
+void Aria2RpcClient::setGlobalSpeedLimits(qint64 maxDownloadBytesPerSec, qint64 maxUploadBytesPerSec) {
+    QJsonObject options;
+    options.insert(QStringLiteral("max-overall-download-limit"),
+                   QString::number(qMax<qint64>(0, maxDownloadBytesPerSec)));
+    options.insert(QStringLiteral("max-overall-upload-limit"),
+                   QString::number(qMax<qint64>(0, maxUploadBytesPerSec)));
     sendRequest(QStringLiteral("aria2.changeGlobalOption"), QJsonArray{options}, QStringLiteral("changeGlobalOption"));
 }
 
@@ -287,7 +427,6 @@ void Aria2RpcClient::applyProxyToRunningTasks(const QString &proxyUrl, const QSt
         }
     }
 
-    // Active HTTP/FTP aria2 tasks require sequential pause -> changeOption -> unpause.
     const QList<DownloadTask> activeCopy = m_activeTasks;
     for (const DownloadTask &t : activeCopy) {
         if (t.gid.isEmpty() || t.protocol == QStringLiteral("BT") ||
@@ -508,7 +647,6 @@ void Aria2RpcClient::sendRequest(const QString &method,
         const QJsonDocument doc = QJsonDocument::fromJson(rawBody);
         const QJsonObject root = doc.isObject() ? doc.object() : QJsonObject{};
 
-        // Always inspect JSON-RPC error payload before checking HTTP status (aria2 returns HTTP 400 on RPC errors).
         if (root.contains(QStringLiteral("error"))) {
             const QString msg = root.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString();
             if (callback) {
@@ -542,6 +680,7 @@ void Aria2RpcClient::sendRequest(const QString &method,
         if (!m_connected && tag != QStringLiteral("shutdown")) {
             m_connected = true;
             emit connectionStateChanged(true, QStringLiteral("Connected"));
+            connectWebSocket();
         }
 
         const QJsonValue result = root.value(QStringLiteral("result"));
@@ -561,7 +700,6 @@ void Aria2RpcClient::sendRequest(const QString &method,
         if (tag == QStringLiteral("previewAddUri")) {
             const QString gid = result.toString();
             if (expectedPreviewSession != m_previewSessionId) {
-                // Preview was cancelled while addUri was in-flight: clean up leaked aria2 task immediately.
                 if (!gid.isEmpty()) {
                     sendRequest(QStringLiteral("aria2.forceRemove"), QJsonArray{gid}, QStringLiteral("previewCleanup"));
                     sendRequest(QStringLiteral("aria2.removeDownloadResult"), QJsonArray{gid}, QStringLiteral("previewCleanup"));

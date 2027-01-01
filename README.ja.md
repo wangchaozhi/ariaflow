@@ -4,22 +4,22 @@
 
 # AriaFlow
 
-**無料・オープンソースのネイティブ C++20 / Qt 6 製デュアルエンジン軽量ダウンローダー（Motrix 代替）**  
-`aria2` + `libtorrent` デュアルエンジン · ダウンロード前 BT ファイル選択 · プロキシ自動切替 · ローカル / NAS リモート管理
+**無料・オープンソースのネイティブ C++20 / Qt 6 製マルチプラットフォーム軽量ダウンローダー（Motrix 代替）**  
+`aria2` + `libtorrent` デュアルエンジン · Android / iOS ネイティブ対応 · WebSocket リアルタイム通知 · ブラウザ拡張 · 速度制限スケジュール＆グラフ
 
 [![Release](https://img.shields.io/github/v/release/wangchaozhi/ariaflow?color=007aff&label=Release)](https://github.com/wangchaozhi/ariaflow/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/wangchaozhi/ariaflow/ci.yml?branch=main&label=CI)](https://github.com/wangchaozhi/ariaflow/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-brightgreen.svg)](https://github.com/wangchaozhi/ariaflow/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-brightgreen.svg)](https://github.com/wangchaozhi/ariaflow/releases)
 [![Stars](https://img.shields.io/github/stars/wangchaozhi/ariaflow?style=flat&color=f59e0b)](https://github.com/wangchaozhi/ariaflow/stargazers)
 
 [简体中文](README.md) | [English](README.en.md) | **日本語**
 
-[最新版をダウンロード](https://github.com/wangchaozhi/ariaflow/releases/latest) · [他ツールとの比較](#他ツールとの比較) · [主な機能](#主な機能) · [ショートカット](#ショートカット) · [インストール](#インストール)
+[最新版をダウンロード](https://github.com/wangchaozhi/ariaflow/releases/latest) · [他ツールとの比較](#他ツールとの比較) · [主な機能](#主な機能) · [インストール](#インストール)
 
 </div>
 
-> Electron 不使用のネイティブ C++20 / Qt 6 (QML) 製で超軽量。全プラットフォームのリリースにダウンロードエンジンとランタイムを同梱しており、解凍・起動してすぐ使えます。気に入ったら ⭐ **Star** で応援してください！
+> Electron 不使用のネイティブ C++20 / Qt 6 (QML) 製。**macOS / Windows / Linux / Android / iOS** と **Chrome / Edge / Firefox 拡張** に対応し、すべてのリリースが解凍・インストール後すぐ使えます。気に入ったら ⭐ **Star** で応援してください！
 
 ---
 
@@ -28,74 +28,36 @@
 | 機能 | **AriaFlow** | Motrix | Persepolis | AriaNg |
 | :--- | :---: | :---: | :---: | :---: |
 | **技術スタック・メモリ消費** | **ネイティブ C++20 / Qt 6（超軽量）** | Electron（高メモリ） | Python / PyQt | Web フロントのみ |
-| **ダウンロードエンジン** | **`aria2` + `libtorrent` (uTP)**<br>*(macOS/Linux デュアル、Windows は `aria2` 内蔵)* | `aria2` のみ | `aria2` のみ | 外部 `aria2` のみ |
-| **BT / マグネット事前ファイル選択** | **✅ 対応（`.torrent` D&D 対応）** | ⚠️ 基本対応 | ❌ | ⚠️ 外部依存 |
-| **システムプロキシ自動検出＆即時切替** | **✅ 非同期検出＆再起動不要で反映** | ⚠️ 手動設定 | ⚠️ 手動設定 | ❌ |
-| **SQLite 履歴 ＋ レジューム** | **✅ WAL SQLite ＋ session / fastresume** | ⚠️ session のみ | ✅ | ❌（ブラウザ保存のみ） |
-| **依存ゼロのオールインワン配布** | **✅ エンジン・ランタイム同梱で即利用可** | ✅ | ⚠️ 一部環境設定要 | ❌（サーバー構築要） |
-| **レスポンシブ UI ＋ ダークモード** | **✅ QML アダプティブ UI** | デスクトップのみ | デスクトップのみ | レスポンシブ Web |
+| **対応プラットフォーム** | **✅ macOS / Windows / Linux / Android / iOS** | デスクトップのみ | デスクトップのみ | ブラウザ Web |
+| **ダウンロードエンジン** | **`aria2` + `libtorrent` (uTP) + モバイル内蔵 HTTP** | `aria2` のみ | `aria2` のみ | 外部 `aria2` のみ |
+| **WebSocket 通知・複数 NAS 管理** | **✅ WS プッシュ通知 ＋ 複数ノード保存切替** | ❌ | ❌ | ✅ |
+| **クリップボード監視・ブラウザ拡張** | **✅ 自動検出 ＋ MV3 公式ブラウザ拡張** | ⚠️ サードパーティ | ✅ | ⚠️ サードパーティ |
+| **スケジュール速度制限・帯域グラフ** | **✅ 日跨ぎ対応スケジュール ＋ リアルタイムグラフ** | ⚠️ 静的制限のみ | ✅ | ❌ |
+| **依存ゼロの即利用パッケージ** | **✅ エンジン・ランタイム完全同梱** | ✅ | ⚠️ 一部環境設定要 | ❌ |
 
 ---
 
 ## 主な機能
 
-- **⚡ デュアルエンジン（`aria2` + `libtorrent`）**：HTTP / HTTPS / FTP は内蔵 `aria2c` でマルチスレッド高速ダウンロード。macOS・Linux では BitTorrent / Magnet にネイティブ `libtorrent-rasterbar`（uTP / DHT / PEX / 公開トラッカー自動同期）を利用でき、ワンクリックでエンジンを切替可能。Windows 版も内蔵 `aria2c.exe` で全プロトコルに対応。
-- **🗂️ ダウンロード前の BT 解析とファイル選択**：v1 / v2 (`file tree`)・パストラバーサル対策・`info_hash` 検証を備えたネイティブ Bencode パーサーを内蔵。`.torrent` ファイルをウィンドウへドラッグ＆ドロップするだけで内容を確認し、必要なファイルだけ選択（全選択 / 動画のみ / 反転）してダウンロードできます。
-- **🌐 システムプロキシ自動検出＆ホットスイッチ**：システムプロキシを非同期で自動検出し、再起動なしで `aria2` と `libtorrent` へ即時反映（リモート NAS 設定には干渉しません）。
-- **🏠 安全なローカル管理 ＋ リモート NAS RPC**：ローカル `aria2c` は起動ごとにランダム RPC シークレットを生成して保護し、終了時にセッションを保存して安全に終了。NAS・ルーター・Docker 上の外部 aria2 JSON-RPC 2.0 ノードにもワンクリックで切替可能。
-- **💾 WAL SQLite 履歴 ＋ 高速レジューム**：完了履歴と複数ファイル情報を SQLite に永続化し、`aria2.session` と `libtorrent` `fastresume` により再起動後もハッシュ再計算なしでスムーズに再開。
-- **📦 追加ダウンロード不要の即時起動パッケージ**：全プラットフォームで `aria2c`、Qt 6 ランタイム、QML モジュール、SQLite / TLS プラグイン、Windows 向け MSVC C++ ランタイム DLL を同梱。
-
----
-
-## ショートカット
-
-| ショートカット | 機能 |
-| :--- | :--- |
-| `Ctrl+N` / `Cmd+N` | 新規タスク追加ダイアログを開く |
-| `Ctrl+F` / `Cmd+F` | 検索欄へフォーカス |
-| `Ctrl+,` / `Cmd+,` | プロキシ設定を開く |
-| `.torrent` をウィンドウにドロップ | トレントを解析してファイル選択画面を開く |
+- **⚡ マルチエンジン（`aria2` + `libtorrent` + モバイル内蔵 HTTP レジューム）**：デスクトップは `aria2c` + `libtorrent-rasterbar`（uTP/DHT/PEX）で高速ダウンロード。Android / iOS は端末単体で使える HTTP/HTTPS レジューム対応エンジンを内蔵し、複数台の自宅 NAS ともワンタップで切り替え可能。
+- **📱 Android / iOS ネイティブ統合**：Android はフォアグラウンドサービスによるバックグラウンド維持と通知バー速度表示に対応。iOS は `UIFileSharingEnabled` により「ファイル」アプリの `AriaFlow` フォルダへ直接保存されます。
+- **⚡ WebSocket リアルタイムプッシュ**：`ws://` / `wss://` による即時イベント通知とアイドル時の省電力ポーリング最適化。
+- **🧩 クリップボード監視 ＋ Manifest V3 ブラウザ拡張**：コピーした直リンクやマグネットリンクを自動検出し、同梱の Chrome / Edge / Firefox 拡張からワンクリック送信・自動ダウンロード引き継ぎが可能。
+- **📈 速度制限スケジュール＆60 秒リアルタイム帯域グラフ**：全体速度制限と日跨ぎ対応の時間帯スケジュール（例：`23:00–07:00`）、リアルタイムの上下速度スパークライングラフを搭載。
+- **🗂️ BT 事前ファイル選択・プロキシホットスイッチ・WAL SQLite 履歴**：`.torrent` ドラッグ＆ドロップ解析、非同期システムプロキシ検出、再起動後の高速レジュームを完備。
 
 ---
 
 ## インストール
 
-[GitHub Releases](https://github.com/wangchaozhi/ariaflow/releases/latest) から各 OS 向けの最新版をダウンロードしてください。**追加のツールやランタイムのインストールは一切不要**です。
+[GitHub Releases](https://github.com/wangchaozhi/ariaflow/releases/latest) から各プラットフォーム向けの最新版をダウンロードしてください。
 
-### macOS 14 以降（Apple Silicon / arm64）
-`AriaFlow-vX.Y.Z-macos-arm64.dmg`（推奨）または `.zip` をダウンロードし、`AriaFlow.app` を「アプリケーション」フォルダへドラッグします。ad-hoc 署名ビルドのため、初回起動時に警告が出た場合はターミナルで以下を 1 回実行してください：
-
-```bash
-xattr -cr /Applications/AriaFlow.app
-```
-
-### Windows（x64 ポータブル版）
-`AriaFlow-vX.Y.Z-windows-x64.zip` をダウンロードして展開し、`AriaFlow.exe` をダブルクリックするだけで起動します（`aria2c.exe` と MSVC ランタイム DLL 同梱済みのため `vc_redist` 不要）。
-
-### Linux（x86_64 AppImage）
-`AriaFlow-vX.Y.Z-linux-x86_64.AppImage`（Ubuntu 22.04 ベースでビルド、`aria2c`・`libtorrent`・X11/Wayland プラグイン同梱）をダウンロードし、実行権限を付与して起動します：
-
-```bash
-chmod +x AriaFlow-*-linux-x86_64.AppImage
-./AriaFlow-*-linux-x86_64.AppImage
-```
-
----
-
-## ソースからのビルド
-
-Qt 6.5 以降、CMake 3.21 以降、Ninja、C++20 コンパイラ（任意で `libtorrent-rasterbar`）が必要です。
-
-```bash
-# macOS (Homebrew)
-brew install qt cmake ninja aria2 libtorrent-rasterbar
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH="$(brew --prefix qt);$(brew --prefix libtorrent-rasterbar);$(brew --prefix)"
-cmake --build build --parallel
-QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
-open build/AriaFlow.app
-```
+- **macOS 14+ (arm64)**：`AriaFlow-vX.Y.Z-macos-arm64.dmg` または `.zip`（初回警告時は `xattr -cr /Applications/AriaFlow.app` を実行）。
+- **Windows (x64)**：`AriaFlow-vX.Y.Z-windows-x64.zip`（展開して `AriaFlow.exe` を起動、`vc_redist` 不要）。
+- **Linux (x86_64)**：`AriaFlow-vX.Y.Z-linux-x86_64.AppImage`（`chmod +x` して実行）。
+- **Android (arm64-v8a)**：`AriaFlow-vX.Y.Z-android-arm64.apk`（署名済み、そのままインストール可能）。
+- **iOS**：`AriaFlow-vX.Y.Z-ios-device-arm64.ipa`（AltStore / SideStore / TrollStore 向け）および `AriaFlow-vX.Y.Z-ios-simulator-x86_64.zip`。
+- **ブラウザ拡張 (MV3)**：`AriaFlow-vX.Y.Z-browser-extension.zip` を展開して Chrome / Edge / Firefox に読み込み、アプリ設定画面のペアリングトークンを入力してください。
 
 ---
 

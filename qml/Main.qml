@@ -14,8 +14,8 @@ ApplicationWindow {
     title: "AriaFlow"
     color: Theme.bg
 
-    readonly property bool isMobile: width < 760
-    readonly property bool isCompactDesktop: width >= 760 && width < 1020
+    readonly property bool isMobile: appController.isMobilePlatform || width < 760
+    readonly property bool isCompactDesktop: !isMobile && width >= 760 && width < 1020
     property string activeFilter: "all"
     property string selectedGid: ""
     property var selectedTaskData: ({})
@@ -111,7 +111,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequences: ["Ctrl+,", "Meta+,"]
-        onActivated: proxyDialog.openWithCurrent()
+        onActivated: advancedSettingsDialog.openWithCurrent()
     }
 
     // Single coalesced listener for inspector refresh (avoids duplicate rebuilds)
@@ -221,6 +221,21 @@ ApplicationWindow {
                             font.weight: Font.Medium
                             color: Theme.textPrimary
                         }
+                        Rectangle {
+                            visible: appController.wsConnected
+                            implicitWidth: wsBadgeLbl.implicitWidth + 8
+                            implicitHeight: 16
+                            radius: Theme.radiusPill
+                            color: Theme.successSubtle
+                            Label {
+                                id: wsBadgeLbl
+                                anchors.centerIn: parent
+                                text: "WS"
+                                font.pixelSize: 9
+                                font.bold: true
+                                color: Theme.success
+                            }
+                        }
                         Label {
                             text: "▾"
                             font.pixelSize: 11
@@ -228,7 +243,7 @@ ApplicationWindow {
                         }
                     }
 
-                    onClicked: remoteNodeDialog.openWithCurrent()
+                    onClicked: nodeManagerDialog.openWithCurrent()
                 }
 
                 // Search input
@@ -330,6 +345,43 @@ ApplicationWindow {
                     }
 
                     onClicked: proxyDialog.openWithCurrent()
+                }
+
+                // Speed Limits & Advanced Settings Button
+                Button {
+                    id: desktopSpeedBtn
+                    implicitHeight: 34
+                    leftPadding: 10
+                    rightPadding: 10
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: "限速计划、剪贴板监听与浏览器扩展设置 (Ctrl+,)"
+
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: desktopSpeedBtn.hovered ? Theme.surfaceHover : Theme.inputBg
+                        border.width: 1
+                        border.color: (appController.scheduleLimitActive || appController.globalDownLimitKbps > 0)
+                                      ? Theme.warning : Theme.border
+                    }
+
+                    contentItem: RowLayout {
+                        spacing: 5
+                        Label {
+                            text: "⚙"
+                            font.pixelSize: 13
+                            color: (appController.scheduleLimitActive || appController.globalDownLimitKbps > 0)
+                                   ? Theme.warning : Theme.textSecondary
+                        }
+                        Label {
+                            text: window.isCompactDesktop ? "设置" : appController.speedLimitBadge
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: Theme.textPrimary
+                        }
+                    }
+
+                    onClicked: advancedSettingsDialog.openWithCurrent()
                 }
 
                 // Pause All
@@ -514,6 +566,83 @@ ApplicationWindow {
             }
         }
 
+        // Clipboard Link Detected Banner (Desktop)
+        Rectangle {
+            Layout.fillWidth: true
+            visible: appController.pendingClipboardUrl.length > 0
+            Layout.preferredHeight: visible ? 42 : 0
+            color: Qt.alpha(Theme.primary, Theme.darkMode ? 0.16 : 0.10)
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: Qt.alpha(Theme.primary, 0.30)
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                spacing: 10
+
+                Label {
+                    Layout.fillWidth: true
+                    text: "检测到剪贴板链接：" + appController.pendingClipboardUrl
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    color: Theme.textPrimary
+                    elide: Text.ElideMiddle
+                }
+
+                Button {
+                    id: clipDesktopAddBtn
+                    implicitHeight: 28
+                    leftPadding: 12
+                    rightPadding: 12
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: clipDesktopAddBtn.hovered ? Theme.primaryHover : Theme.primary
+                    }
+                    contentItem: Label {
+                        text: "一键新建"
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        color: Theme.textOnPrimary
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: {
+                        var url = appController.pendingClipboardUrl
+                        appController.dismissClipboardLink()
+                        newTaskDialog.openWithUrl(url)
+                    }
+                }
+
+                Button {
+                    id: clipDesktopDismissBtn
+                    implicitHeight: 28
+                    leftPadding: 10
+                    rightPadding: 10
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: clipDesktopDismissBtn.hovered ? Theme.surfaceHover : "transparent"
+                        border.width: 1
+                        border.color: Theme.border
+                    }
+                    contentItem: Label {
+                        text: "忽略"
+                        font.pixelSize: 12
+                        color: Theme.textSecondary
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: appController.dismissClipboardLink()
+                }
+            }
+        }
+
         // 3-Column Body
         RowLayout {
             Layout.fillWidth: true
@@ -616,7 +745,7 @@ ApplicationWindow {
 
                     Item { Layout.fillHeight: true }
 
-                    // RPC Node quick card
+                    // RPC Node & Live Speed Curve Card
                     Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: speedCardCol.implicitHeight + 20
@@ -624,6 +753,12 @@ ApplicationWindow {
                         color: Theme.surface
                         border.width: 1
                         border.color: Theme.border
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: advancedSettingsDialog.openWithCurrent()
+                        }
 
                         ColumnLayout {
                             id: speedCardCol
@@ -639,6 +774,14 @@ ApplicationWindow {
                                 font.pixelSize: 11
                                 color: appController.rpcConnected ? Theme.success : Theme.warning
                                 elide: Text.ElideRight
+                            }
+
+                            SpeedChart {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 50
+                                downHistory: appController.downSpeedHistory
+                                upHistory: appController.upSpeedHistory
+                                peakSpeed: appController.peakHistorySpeed
                             }
 
                             RowLayout {
@@ -821,7 +964,7 @@ ApplicationWindow {
 
                 Button {
                     id: mobileNodeBtn
-                    implicitHeight: 30
+                    implicitHeight: 34
                     leftPadding: 10
                     rightPadding: 10
 
@@ -841,19 +984,45 @@ ApplicationWindow {
                             color: appController.rpcConnected ? Theme.success : Theme.warning
                         }
                         Label {
-                            text: appController.activeNodeId === "local" ? "本机节点" : "远程节点"
+                            text: appController.activeNodeId === "local" ? "本机" : appController.activeNodeLabel.replace("远程 · ", "")
                             font.pixelSize: 12
                             color: Theme.textPrimary
+                            elide: Text.ElideRight
+                            Layout.maximumWidth: 110
                         }
                     }
 
-                    onClicked: remoteNodeDialog.openWithCurrent()
+                    onClicked: nodeManagerDialog.openWithCurrent()
+                }
+
+                Button {
+                    id: mobileSettingsBtn
+                    implicitWidth: 34
+                    implicitHeight: 34
+                    padding: 0
+
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: "transparent"
+                        border.width: 1
+                        border.color: Theme.border
+                    }
+
+                    contentItem: Label {
+                        text: "⚙"
+                        font.pixelSize: 14
+                        color: Theme.textPrimary
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    onClicked: advancedSettingsDialog.openWithCurrent()
                 }
 
                 Button {
                     id: mobileThemeBtn
-                    implicitWidth: 30
-                    implicitHeight: 30
+                    implicitWidth: 34
+                    implicitHeight: 34
                     padding: 0
 
                     background: Rectangle {
@@ -894,7 +1063,7 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.leftMargin: 14
                 anchors.rightMargin: 14
-                spacing: 12
+                spacing: 10
 
                 Label {
                     text: "↓ " + appController.downloadSpeedText
@@ -912,9 +1081,83 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
 
                 Label {
-                    text: appController.rpcConnected ? "已连接" : "连接中"
+                    visible: appController.wsConnected
+                    text: "WS"
+                    font.pixelSize: 10
+                    font.bold: true
+                    color: Theme.success
+                }
+
+                Label {
+                    text: appController.rpcConnected ? "已就绪" : "连接中"
                     font.pixelSize: 11
                     color: appController.rpcConnected ? Theme.success : Theme.warning
+                }
+            }
+        }
+
+        // Mobile Clipboard Link Detected Banner
+        Rectangle {
+            Layout.fillWidth: true
+            visible: appController.pendingClipboardUrl.length > 0
+            Layout.preferredHeight: visible ? 44 : 0
+            color: Qt.alpha(Theme.primary, Theme.darkMode ? 0.18 : 0.10)
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 8
+
+                Label {
+                    Layout.fillWidth: true
+                    text: "剪贴板：" + appController.pendingClipboardUrl
+                    font.pixelSize: 11
+                    color: Theme.textPrimary
+                    elide: Text.ElideMiddle
+                }
+
+                Button {
+                    implicitHeight: 30
+                    leftPadding: 10
+                    rightPadding: 10
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: Theme.primary
+                    }
+                    contentItem: Label {
+                        text: "新建"
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        color: Theme.textOnPrimary
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: {
+                        var url = appController.pendingClipboardUrl
+                        appController.dismissClipboardLink()
+                        newTaskDialog.openWithUrl(url)
+                    }
+                }
+
+                Button {
+                    implicitHeight: 30
+                    leftPadding: 8
+                    rightPadding: 8
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: "transparent"
+                        border.width: 1
+                        border.color: Theme.border
+                    }
+                    contentItem: Label {
+                        text: "✕"
+                        font.pixelSize: 11
+                        color: Theme.textSecondary
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: appController.dismissClipboardLink()
                 }
             }
         }
@@ -1068,6 +1311,102 @@ ApplicationWindow {
                     id: mobileNodeCol
                     width: parent.width
                     spacing: 12
+
+                    // Real-time Speed Curve Card (Mobile)
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: mobileSpeedCol.implicitHeight + 24
+                        radius: Theme.radiusCard
+                        color: Theme.surface
+                        border.width: 1
+                        border.color: Theme.border
+
+                        ColumnLayout {
+                            id: mobileSpeedCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 12
+                            spacing: 8
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label {
+                                    text: "实时全局带宽"
+                                    font.pixelSize: 12
+                                    color: Theme.textSecondary
+                                    Layout.fillWidth: true
+                                }
+                                Label {
+                                    text: appController.speedLimitBadge
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                    color: Theme.primary
+                                }
+                            }
+
+                            SpeedChart {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 68
+                                downHistory: appController.downSpeedHistory
+                                upHistory: appController.upSpeedHistory
+                                peakSpeed: appController.peakHistorySpeed
+                            }
+                        }
+                    }
+
+                    // Speed Limit & Clipboard Settings Card (Mobile)
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: mobileAdvCol.implicitHeight + 24
+                        radius: Theme.radiusCard
+                        color: Theme.surface
+                        border.width: 1
+                        border.color: Theme.border
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: advancedSettingsDialog.openWithCurrent()
+                        }
+
+                        ColumnLayout {
+                            id: mobileAdvCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 12
+                            spacing: 4
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label {
+                                    text: "限速计划 / 剪贴板 / 后台保活"
+                                    font.pixelSize: 12
+                                    color: Theme.textSecondary
+                                    Layout.fillWidth: true
+                                }
+                                Label {
+                                    text: appController.speedLimitBadge + " ›"
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    color: Theme.primary
+                                }
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: appController.isIos
+                                      ? "本地文件自动同步至 Apple「文件」App › AriaFlow 目录"
+                                      : (appController.isAndroid
+                                         ? (appController.keepAliveEnabled ? "Android 前台服务保活已开启" : "Android 前台服务保活已关闭")
+                                         : "点击配置全局与定时限速规则")
+                                font.pixelSize: 11
+                                color: Theme.textPrimary
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                    }
 
                     Rectangle {
                         Layout.fillWidth: true
@@ -1250,7 +1589,7 @@ ApplicationWindow {
                             }
 
                             contentItem: Label {
-                                text: "配置远程 NAS"
+                                text: "管理远程 NAS"
                                 font.pixelSize: 13
                                 font.weight: Font.Medium
                                 color: Theme.textOnPrimary
@@ -1258,8 +1597,28 @@ ApplicationWindow {
                                 verticalAlignment: Text.AlignVCenter
                             }
 
-                            onClicked: remoteNodeDialog.openWithCurrent()
+                            onClicked: nodeManagerDialog.openWithCurrent()
                         }
+                    }
+
+                    Button {
+                        Layout.fillWidth: true
+                        implicitHeight: 42
+                        background: Rectangle {
+                            radius: Theme.radiusControl
+                            color: Theme.surface
+                            border.width: 1
+                            border.color: Theme.border
+                        }
+                        contentItem: Label {
+                            text: "从剪贴板识别下载链接"
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                            color: Theme.primary
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        onClicked: appController.checkClipboardNow()
                     }
 
                     RowLayout {
@@ -1610,280 +1969,18 @@ ApplicationWindow {
     }
 
     // =========================================================================
-    // NEW TASK DIALOG
+    // DIALOGS
     // =========================================================================
     NewTaskDialog {
         id: newTaskDialog
     }
 
-    // =========================================================================
-    // REMOTE RPC NODE DIALOG
-    // =========================================================================
-    Dialog {
-        id: remoteNodeDialog
-        modal: true
-        dim: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(460, window.width - 32)
-        padding: 0
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    NodeManagerDialog {
+        id: nodeManagerDialog
+    }
 
-        function openWithCurrent() {
-            remoteUrlInput.text = appController.activeNodeId !== "local"
-                    ? appController.rpcUrl
-                    : appController.remoteRpcUrl
-            remoteSecretInput.text = appController.remoteRpcSecret
-            open()
-        }
-
-        function connectRemote() {
-            if (remoteUrlInput.text.trim().length === 0) return
-            appController.switchToRemoteNode(remoteUrlInput.text.trim(), remoteSecretInput.text.trim())
-            remoteNodeDialog.close()
-        }
-
-        Overlay.modal: Rectangle {
-            color: Qt.rgba(0, 0, 0, 0.45)
-        }
-
-        background: Rectangle {
-            radius: Theme.radiusCard
-            color: Theme.surface
-            border.width: 1
-            border.color: Theme.border
-        }
-
-        contentItem: ColumnLayout {
-            spacing: 0
-
-            // Header
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.margins: 18
-                Layout.bottomMargin: 12
-
-                Label {
-                    Layout.fillWidth: true
-                    text: "RPC 节点配置"
-                    font.pixelSize: 16
-                    font.bold: true
-                    color: Theme.textPrimary
-                }
-
-                Button {
-                    id: closeRemoteBtn
-                    implicitWidth: 28
-                    implicitHeight: 28
-                    padding: 0
-                    background: Rectangle {
-                        radius: Theme.radiusControl
-                        color: closeRemoteBtn.hovered ? Theme.surfaceHover : "transparent"
-                    }
-                    contentItem: Label {
-                        text: "✕"
-                        font.pixelSize: 12
-                        color: Theme.textSecondary
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    onClicked: remoteNodeDialog.close()
-                }
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 1
-                color: Theme.border
-            }
-
-            // Form
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.margins: 18
-                spacing: 14
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 48
-                    radius: Theme.radiusControl
-                    color: Theme.inputBg
-                    border.width: 1
-                    border.color: Theme.border
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        spacing: 8
-
-                        Label {
-                            Layout.fillWidth: true
-                            text: "本机内置节点 (127.0.0.1:6800)"
-                            font.pixelSize: 13
-                            color: Theme.textPrimary
-                        }
-
-                        Button {
-                            id: switchLocalBtn
-                            implicitHeight: 28
-                            leftPadding: 10
-                            rightPadding: 10
-
-                            background: Rectangle {
-                                radius: Theme.radiusControl
-                                color: appController.activeNodeId === "local"
-                                       ? Theme.primarySubtle
-                                       : (switchLocalBtn.hovered ? Theme.surfaceHover : "transparent")
-                                border.width: 1
-                                border.color: appController.activeNodeId === "local" ? Theme.primary : Theme.border
-                            }
-
-                            contentItem: Label {
-                                text: appController.activeNodeId === "local" ? "当前使用" : "切回本机"
-                                font.pixelSize: 12
-                                color: appController.activeNodeId === "local" ? Theme.primary : Theme.textPrimary
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                            }
-
-                            onClicked: {
-                                appController.switchToLocalNode()
-                                remoteNodeDialog.close()
-                            }
-                        }
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-
-                    Label {
-                        text: "远程 NAS RPC 地址"
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                        color: Theme.textSecondary
-                    }
-
-                    TextField {
-                        id: remoteUrlInput
-                        Layout.fillWidth: true
-                        implicitHeight: 38
-                        placeholderText: "http://192.168.1.100:6800/jsonrpc"
-                        placeholderTextColor: Theme.textSecondary
-                        color: Theme.textPrimary
-                        font.pixelSize: 13
-                        leftPadding: 10
-                        rightPadding: 10
-                        onAccepted: remoteNodeDialog.connectRemote()
-
-                        background: Rectangle {
-                            radius: Theme.radiusControl
-                            color: Theme.inputBg
-                            border.width: 1
-                            border.color: remoteUrlInput.activeFocus ? Theme.primary : Theme.border
-                        }
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-
-                    Label {
-                        text: "RPC Secret Token (可选)"
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                        color: Theme.textSecondary
-                    }
-
-                    TextField {
-                        id: remoteSecretInput
-                        Layout.fillWidth: true
-                        implicitHeight: 38
-                        echoMode: TextInput.Password
-                        placeholderText: "若远程 aria2 未设置密钥可留空"
-                        placeholderTextColor: Theme.textSecondary
-                        color: Theme.textPrimary
-                        font.pixelSize: 13
-                        leftPadding: 10
-                        rightPadding: 10
-                        onAccepted: remoteNodeDialog.connectRemote()
-
-                        background: Rectangle {
-                            radius: Theme.radiusControl
-                            color: Theme.inputBg
-                            border.width: 1
-                            border.color: remoteSecretInput.activeFocus ? Theme.primary : Theme.border
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 1
-                color: Theme.border
-            }
-
-            // Footer
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.margins: 18
-                Layout.topMargin: 12
-                spacing: 10
-
-                Item { Layout.fillWidth: true }
-
-                Button {
-                    id: cancelRemoteBtn
-                    implicitHeight: 36
-                    implicitWidth: 84
-
-                    background: Rectangle {
-                        radius: Theme.radiusControl
-                        color: cancelRemoteBtn.hovered ? Theme.surfaceHover : "transparent"
-                        border.width: 1
-                        border.color: Theme.border
-                    }
-
-                    contentItem: Label {
-                        text: "取消"
-                        font.pixelSize: 13
-                        color: Theme.textPrimary
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-
-                    onClicked: remoteNodeDialog.close()
-                }
-
-                Button {
-                    id: connectRemoteBtn
-                    implicitHeight: 36
-                    implicitWidth: 118
-                    enabled: remoteUrlInput.text.trim().length > 0
-
-                    background: Rectangle {
-                        radius: Theme.radiusControl
-                        color: !connectRemoteBtn.enabled
-                               ? Qt.alpha(Theme.primary, 0.4)
-                               : (connectRemoteBtn.hovered ? Theme.primaryHover : Theme.primary)
-                    }
-
-                    contentItem: Label {
-                        text: "连接远程节点"
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
-                        color: Theme.textOnPrimary
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-
-                    onClicked: remoteNodeDialog.connectRemote()
-                }
-            }
-        }
+    AdvancedSettingsDialog {
+        id: advancedSettingsDialog
     }
 
     ProxySettingsDialog {

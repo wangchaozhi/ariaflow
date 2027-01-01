@@ -90,6 +90,7 @@ int main(int argc, char *argv[]) {
         out << "  QML loaded: " << (qmlLoaded ? "OK" : "FAIL") << "\n";
         out << "  QSQLITE driver: " << (hasSqlite ? "OK" : "FAIL") << "\n";
         out << "  TLS/SSL support: " << (hasSsl ? "OK" : "FAIL") << "\n";
+        out << "  WebSocket push: " << (Aria2RpcClient::isWebSocketSupported() ? "YES" : "NO") << "\n";
         out << "  libtorrent enabled: " << (LibtorrentEngine::isAvailable() ? "YES" : "NO") << "\n";
         out << "  Bundled aria2c: " << (bundledAria2Ready ? bundledAria2 : QStringLiteral("NOT FOUND")) << "\n";
         out.flush();

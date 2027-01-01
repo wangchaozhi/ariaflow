@@ -1,5 +1,6 @@
 #include "AppController.h"
 #include "TorrentParser.h"
+#include "mobile/MobilePlatformHelper.h"
 
 #include <QClipboard>
 #include <QDesktopServices>
@@ -10,8 +11,6 @@
 #include <QMetaObject>
 #include <QNetworkProxy>
 #include <QPointer>
-#include <QProcess>
-#include <QProcessEnvironment>
 #include <QRandomGenerator>
 #include <QRunnable>
 #include <QSettings>
@@ -21,8 +20,13 @@
 #include <QUrl>
 #include <algorithm>
 
+#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
+#include <QProcess>
+#include <QProcessEnvironment>
+#endif
+
 #ifndef ARIAFLOW_VERSION
-#define ARIAFLOW_VERSION "0.1.0"
+#define ARIAFLOW_VERSION "0.2.0"
 #endif
 
 namespace {
@@ -40,7 +44,7 @@ bool isPathWithinDirectory(const QString &candidatePath, const QString &baseDir)
     return canonTarget.startsWith(prefix);
 }
 
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 QProcessEnvironment cleanDesktopEnvironment() {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.remove(QStringLiteral("LD_LIBRARY_PATH"));
@@ -85,20 +89,21 @@ QString AppController::generateLocalRpcSecret() {
 
 AppController::AppController(QObject *parent)
     : QObject(parent), m_localRpcSecret(generateLocalRpcSecret()) {
-    QString dlRoot = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
-    if (dlRoot.isEmpty()) {
-        dlRoot = QDir::homePath() + QStringLiteral("/Downloads");
+    m_defaultDownloadDir = MobilePlatformHelper::defaultDownloadDirectory();
+
+    if (MobilePlatformHelper::isMobilePlatform()) {
+        m_activeNodeLabel = QStringLiteral("本机 · 内置 HTTP 引擎");
+        m_statusBanner = QStringLiteral("本机就绪 · HTTP/HTTPS 直链引擎");
     }
-    m_defaultDownloadDir = QDir::cleanPath(dlRoot + QStringLiteral("/AriaFlow"));
 
     connect(&m_processManager, &Aria2ProcessManager::daemonStatusChanged, this, [this](bool running, const QString &msg) {
-        if (m_activeNodeId == QStringLiteral("local") && !m_rpcConnected) {
+        if (m_activeNodeId == QStringLiteral("local") && !useLocalNativeHttp() && !m_rpcConnected) {
             m_statusBanner = msg;
             emit stateChanged();
         }
-        if (running && m_activeNodeId == QStringLiteral("local")) {
+        if (running && m_activeNodeId == QStringLiteral("local") && !useLocalNativeHttp()) {
             QTimer::singleShot(250, this, [this]() {
-                if (m_activeNodeId == QStringLiteral("local")) {
+                if (m_activeNodeId == QStringLiteral("local") && !useLocalNativeHttp()) {
                     m_rpc.refreshAll();
                 }
             });
@@ -106,13 +111,22 @@ AppController::AppController(QObject *parent)
     });
 
     connect(&m_rpc, &Aria2RpcClient::connectionStateChanged, this, [this](bool connected, const QString &msg) {
+        if (useLocalNativeHttp()) {
+            return;
+        }
         const bool newlyConnected = connected && !m_rpcConnected;
         m_rpcConnected = connected;
         if (connected) {
             m_statusBanner = QStringLiteral("已连接 · ") + m_activeNodeLabel;
-            if (newlyConnected && m_activeNodeId == QStringLiteral("local")) {
-                m_rpc.setGlobalProxy(m_effectiveProxyUrl, m_effectiveNoProxy);
-                m_rpc.setBtTrackers(m_trackerManager.cachedOrDefaultTrackers());
+            if (newlyConnected) {
+                const EffectiveSpeedLimits lim = m_speedScheduler.currentEffectiveLimits();
+                if (m_activeNodeId == QStringLiteral("local")) {
+                    m_rpc.setGlobalProxy(m_effectiveProxyUrl, m_effectiveNoProxy);
+                    m_rpc.setBtTrackers(m_trackerManager.cachedOrDefaultTrackers());
+                }
+                if (m_activeNodeId == QStringLiteral("local") || lim.downloadBytesPerSec > 0 || lim.uploadBytesPerSec > 0) {
+                    m_rpc.setGlobalSpeedLimits(lim.downloadBytesPerSec, lim.uploadBytesPerSec);
+                }
             }
         } else if (m_activeNodeId == QStringLiteral("local") &&
                    m_processManager.isRunning() &&
@@ -126,10 +140,28 @@ AppController::AppController(QObject *parent)
         } else {
             m_statusBanner = QStringLiteral("未连接 RPC：") + msg;
         }
+        updateAdaptivePollInterval();
         emit stateChanged();
     });
 
+    connect(&m_rpc, &Aria2RpcClient::webSocketStateChanged, this, [this](bool) {
+        updateAdaptivePollInterval();
+        emit stateChanged();
+    });
+
+    connect(&m_rpc, &Aria2RpcClient::taskNotificationReceived, this, [this](const QString &eventMethod, const QString &) {
+        if (eventMethod == QStringLiteral("aria2.onDownloadComplete") ||
+            eventMethod == QStringLiteral("aria2.onBtDownloadComplete")) {
+            emit toastMessage(QStringLiteral("有下载任务已完成"));
+        } else if (eventMethod == QStringLiteral("aria2.onDownloadError")) {
+            emit toastMessage(QStringLiteral("有下载任务出现错误，请查看任务详情"));
+        }
+    });
+
     connect(&m_rpc, &Aria2RpcClient::globalStatUpdated, this, [this](qint64 down, qint64 up, int, int, int) {
+        if (useLocalNativeHttp()) {
+            return;
+        }
         m_aria2DownSpeed = down;
         m_aria2UpSpeed = up;
         const bool includeLt = (m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable());
@@ -139,6 +171,9 @@ AppController::AppController(QObject *parent)
     });
 
     connect(&m_rpc, &Aria2RpcClient::tasksUpdated, this, [this](const QList<DownloadTask> &tasks) {
+        if (useLocalNativeHttp()) {
+            return;
+        }
         m_aria2Tasks.clear();
         m_aria2Tasks.reserve(tasks.size());
         for (const DownloadTask &t : tasks) {
@@ -150,6 +185,7 @@ AppController::AppController(QObject *parent)
             recordCompletedTasks(m_aria2Tasks, QStringLiteral("aria2"));
         }
         syncMergedTasks();
+        updateAdaptivePollInterval();
     });
 
     connect(&m_rpc, &Aria2RpcClient::rpcError, this, [this](const QString &msg) {
@@ -180,6 +216,26 @@ AppController::AppController(QObject *parent)
         emit previewChanged();
     });
 
+    // Native HTTP engine signals (mobile on-device downloads)
+    connect(&m_nativeHttp, &NativeHttpEngine::tasksChanged, this, [this]() {
+        m_nativeHttpTasks = m_nativeHttp.pollTasks(m_nativeDownSpeed);
+        recordCompletedTasks(m_nativeHttpTasks, QStringLiteral("native_http"));
+        if (useLocalNativeHttp()) {
+            m_globalDownSpeed = m_nativeDownSpeed;
+            m_globalUpSpeed = 0;
+            emit speedChanged();
+        }
+        syncMergedTasks();
+        updateAdaptivePollInterval();
+        updateMobileKeepAlive();
+    });
+    connect(&m_nativeHttp, &NativeHttpEngine::taskCompleted, this, [this](const QString &, const QString &name) {
+        emit toastMessage(QStringLiteral("下载完成：") + name);
+    });
+    connect(&m_nativeHttp, &NativeHttpEngine::taskError, this, [this](const QString &, const QString &message) {
+        emit toastMessage(QStringLiteral("下载出错：") + message);
+    });
+
     connect(&m_installer, &Aria2EngineInstaller::installingChanged, this, &AppController::engineInstallChanged);
     connect(&m_installer, &Aria2EngineInstaller::progressMessage, this, [this](const QString &msg) {
         m_engineInstallStatus = msg;
@@ -199,14 +255,46 @@ AppController::AppController(QObject *parent)
     });
 
     connect(&m_trackerManager, &BtTrackerManager::trackersUpdated, this, [this](const QString &trackers, int count) {
-        if (m_activeNodeId == QStringLiteral("local") && m_rpcConnected) {
+        if (m_activeNodeId == QStringLiteral("local") && !useLocalNativeHttp() && m_rpcConnected) {
             m_rpc.setBtTrackers(trackers);
         }
         if (LibtorrentEngine::isAvailable()) {
             m_libtorrent.addTrackers(trackers.split(QLatin1Char(','), Qt::SkipEmptyParts));
         }
-        emit toastMessage(QStringLiteral("已自动更新 %1 个 BT Tracker 节点").arg(count));
+        if (!MobilePlatformHelper::isMobilePlatform()) {
+            emit toastMessage(QStringLiteral("已自动更新 %1 个 BT Tracker 节点").arg(count));
+        }
     });
+
+    // Multi-node profiles
+    connect(&m_nodeProfiles, &NodeProfileManager::profilesChanged, this, &AppController::nodesChanged);
+
+    // Speed limit scheduler & bandwidth curve
+    connect(&m_speedScheduler, &SpeedLimitScheduler::configChanged, this, &AppController::speedSettingsChanged);
+    connect(&m_speedScheduler, &SpeedLimitScheduler::historyChanged, this, &AppController::speedHistoryChanged);
+    connect(&m_speedScheduler, &SpeedLimitScheduler::effectiveLimitsChanged, this,
+            [this](qint64 downBps, qint64 upBps, bool) {
+                applyEffectiveSpeedLimits(downBps, upBps);
+                emit speedSettingsChanged();
+            });
+
+    // Clipboard link monitor
+    connect(&m_clipboardMonitor, &ClipboardMonitor::enabledChanged, this, &AppController::clipboardSettingsChanged);
+    connect(&m_clipboardMonitor, &ClipboardMonitor::linkDetected, this, [this](const QString &url) {
+        if (m_pendingClipboardUrl != url) {
+            m_pendingClipboardUrl = url;
+            emit clipboardLinkChanged();
+        }
+    });
+
+    // Browser extension bridge (desktop)
+    connect(&m_browserBridge, &BrowserBridgeServer::statusChanged, this, &AppController::bridgeChanged);
+    connect(&m_browserBridge, &BrowserBridgeServer::tokenChanged, this, &AppController::bridgeChanged);
+    connect(&m_browserBridge, &BrowserBridgeServer::downloadRequested, this,
+            [this](const QString &url, const QString &dir, int split, const QString &) {
+                addUri(url, dir, split);
+                emit toastMessage(QStringLiteral("已接收浏览器扩展提交的下载任务"));
+            });
 
     QSettings settings;
     m_proxyMode = settings.value(QStringLiteral("network/proxyMode"), QStringLiteral("system")).toString();
@@ -216,6 +304,8 @@ AppController::AppController(QObject *parent)
         m_remoteRpcUrl = savedRemoteUrl;
     }
     m_remoteRpcSecret = settings.value(QStringLiteral("remote/secret")).toString();
+    m_bridgeEnabled = settings.value(QStringLiteral("bridge/enabled"), !MobilePlatformHelper::isMobilePlatform()).toBool();
+    m_keepAliveEnabled = settings.value(QStringLiteral("mobile/keepAliveEnabled"), true).toBool();
 
     if (settings.contains(QStringLiteral("ui/darkMode"))) {
         m_darkMode = settings.value(QStringLiteral("ui/darkMode"), false).toBool();
@@ -230,8 +320,22 @@ AppController::AppController(QObject *parent)
         m_btEngine = QStringLiteral("libtorrent");
     }
 
+    m_nodeProfiles.load();
+    m_speedScheduler.loadSettings();
+
     m_pollTimer.setInterval(1200);
     connect(&m_pollTimer, &QTimer::timeout, this, [this]() {
+        if (useLocalNativeHttp()) {
+            m_nativeHttpTasks = m_nativeHttp.pollTasks(m_nativeDownSpeed);
+            recordCompletedTasks(m_nativeHttpTasks, QStringLiteral("native_http"));
+            m_globalDownSpeed = m_nativeDownSpeed;
+            m_globalUpSpeed = 0;
+            emit speedChanged();
+            syncMergedTasks();
+            updateMobileKeepAlive();
+            return;
+        }
+
         m_rpc.refreshAll();
         if (m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable()) {
             m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
@@ -242,10 +346,22 @@ AppController::AppController(QObject *parent)
             syncMergedTasks();
         }
     });
+
+    // Steady 1-second bandwidth curve sampler
+    m_speedSampleTimer.setInterval(1000);
+    connect(&m_speedSampleTimer, &QTimer::timeout, this, [this]() {
+        m_speedScheduler.recordSpeedSample(m_globalDownSpeed, m_globalUpSpeed);
+    });
 }
 
 AppController::~AppController() {
     m_pollTimer.stop();
+    m_speedSampleTimer.stop();
+    m_speedScheduler.stopMonitoring();
+    m_browserBridge.stop();
+    m_rpc.disconnectWebSocket();
+    MobilePlatformHelper::stopKeepAliveService();
+
     if (m_processManager.isRunning()) {
         if (m_activeNodeId == QStringLiteral("local") && m_rpcConnected) {
             m_rpc.shutdown();
@@ -253,6 +369,43 @@ AppController::~AppController() {
         }
         m_processManager.stopLocalDaemon();
     }
+}
+
+bool AppController::isMobilePlatform() const {
+    return MobilePlatformHelper::isMobilePlatform();
+}
+
+bool AppController::isAndroid() const {
+    return MobilePlatformHelper::isAndroid();
+}
+
+bool AppController::isIos() const {
+    return MobilePlatformHelper::isIos();
+}
+
+bool AppController::useLocalNativeHttp() const {
+    return m_activeNodeId == QStringLiteral("local") && MobilePlatformHelper::isMobilePlatform();
+}
+
+bool AppController::rpcConnected() const {
+    if (useLocalNativeHttp()) {
+        return true;
+    }
+    return m_rpcConnected;
+}
+
+QString AppController::localNodeDescription() const {
+    if (MobilePlatformHelper::isMobilePlatform()) {
+        return QStringLiteral("本机移动端内置引擎 (HTTP/HTTPS 断点续传)");
+    }
+    return QStringLiteral("本机内置节点 (127.0.0.1:6800 · aria2 + libtorrent)");
+}
+
+QString AppController::rpcUrl() const {
+    if (useLocalNativeHttp()) {
+        return QStringLiteral("本机目录: ") + m_defaultDownloadDir;
+    }
+    return m_rpc.endpoint().toString();
 }
 
 QString AppController::appVersion() const {
@@ -267,6 +420,92 @@ void AppController::setDarkMode(bool dark) {
     QSettings settings;
     settings.setValue(QStringLiteral("ui/darkMode"), m_darkMode);
     emit darkModeChanged();
+}
+
+void AppController::setClipboardMonitorEnabled(bool enabled) {
+    m_clipboardMonitor.setEnabled(enabled);
+    if (!enabled && !m_pendingClipboardUrl.isEmpty()) {
+        m_pendingClipboardUrl.clear();
+        emit clipboardLinkChanged();
+    }
+}
+
+void AppController::setBridgeEnabled(bool enabled) {
+    if (MobilePlatformHelper::isMobilePlatform()) {
+        return;
+    }
+    if (m_bridgeEnabled == enabled) {
+        return;
+    }
+    m_bridgeEnabled = enabled;
+    QSettings settings;
+    settings.setValue(QStringLiteral("bridge/enabled"), m_bridgeEnabled);
+    if (m_bridgeEnabled) {
+        m_browserBridge.start(BrowserBridgeServer::kDefaultPort);
+    } else {
+        m_browserBridge.stop();
+    }
+    emit bridgeChanged();
+}
+
+void AppController::regenerateBridgeToken() {
+    m_browserBridge.regenerateToken();
+    emit toastMessage(QStringLiteral("已重新生成浏览器扩展配对令牌"));
+}
+
+void AppController::setKeepAliveEnabled(bool enabled) {
+    if (m_keepAliveEnabled == enabled) {
+        return;
+    }
+    m_keepAliveEnabled = enabled;
+    QSettings settings;
+    settings.setValue(QStringLiteral("mobile/keepAliveEnabled"), m_keepAliveEnabled);
+    emit mobileSettingsChanged();
+    updateMobileKeepAlive();
+}
+
+void AppController::dismissClipboardLink() {
+    if (!m_pendingClipboardUrl.isEmpty()) {
+        m_clipboardMonitor.ignoreText(m_pendingClipboardUrl);
+        m_pendingClipboardUrl.clear();
+        emit clipboardLinkChanged();
+    }
+}
+
+void AppController::checkClipboardNow() {
+    if (QClipboard *cb = QGuiApplication::clipboard()) {
+        const QString candidate = ClipboardMonitor::extractDownloadableUrl(cb->text());
+        if (!candidate.isEmpty()) {
+            m_pendingClipboardUrl = candidate;
+            emit clipboardLinkChanged();
+        } else {
+            emit toastMessage(QStringLiteral("剪贴板中未检测到可下载链接或磁力链"));
+        }
+    }
+}
+
+void AppController::setSpeedLimitConfig(int globalDownKbps,
+                                        int globalUpKbps,
+                                        bool scheduleEnabled,
+                                        const QString &startHHMM,
+                                        const QString &endHHMM,
+                                        int scheduledDownKbps,
+                                        int scheduledUpKbps) {
+    const int startMin = SpeedLimitScheduler::parseHHMM(startHHMM, m_speedScheduler.startMinutes());
+    const int endMin = SpeedLimitScheduler::parseHHMM(endHHMM, m_speedScheduler.endMinutes());
+    m_speedScheduler.setGlobalLimitsKbps(globalDownKbps, globalUpKbps);
+    m_speedScheduler.setScheduleConfig(scheduleEnabled, startMin, endMin, scheduledDownKbps, scheduledUpKbps);
+    emit toastMessage(QStringLiteral("速度与定时限速配置已生效：") + m_speedScheduler.summaryBadge());
+}
+
+void AppController::applyEffectiveSpeedLimits(qint64 downBytesPerSec, qint64 upBytesPerSec) {
+    m_nativeHttp.setDownloadSpeedLimit(downBytesPerSec);
+    if (LibtorrentEngine::isAvailable()) {
+        m_libtorrent.setGlobalSpeedLimits(downBytesPerSec, upBytesPerSec);
+    }
+    if (!useLocalNativeHttp() && m_rpcConnected) {
+        m_rpc.setGlobalSpeedLimits(downBytesPerSec, upBytesPerSec);
+    }
 }
 
 QString AppController::btEngineLabel() const {
@@ -345,16 +584,23 @@ void AppController::recordCompletedTasks(const QList<DownloadTask> &tasks, const
 void AppController::syncMergedTasks() {
     QList<DownloadTask> combined;
     QSet<QString> seenGids;
-    if (m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable()) {
-        for (const DownloadTask &t : m_libtorrentTasks) {
+    if (useLocalNativeHttp()) {
+        for (const DownloadTask &t : m_nativeHttpTasks) {
             combined.append(t);
             seenGids.insert(t.gid);
         }
-    }
-    for (const DownloadTask &t : m_aria2Tasks) {
-        if (!seenGids.contains(t.gid)) {
-            combined.append(t);
-            seenGids.insert(t.gid);
+    } else {
+        if (m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable()) {
+            for (const DownloadTask &t : m_libtorrentTasks) {
+                combined.append(t);
+                seenGids.insert(t.gid);
+            }
+        }
+        for (const DownloadTask &t : m_aria2Tasks) {
+            if (!seenGids.contains(t.gid)) {
+                combined.append(t);
+                seenGids.insert(t.gid);
+            }
         }
     }
     if (m_activeNodeId == QStringLiteral("local")) {
@@ -366,6 +612,56 @@ void AppController::syncMergedTasks() {
         }
     }
     m_taskModel.setAllTasks(combined);
+}
+
+void AppController::updateAdaptivePollInterval() {
+    int intervalMs = 1200;
+    if (useLocalNativeHttp()) {
+        intervalMs = (m_nativeHttp.activeCount() > 0) ? 800 : 2500;
+    } else {
+        bool hasActive = false;
+        for (const DownloadTask &t : m_aria2Tasks) {
+            if (t.status == QStringLiteral("active") || t.status == QStringLiteral("waiting")) {
+                hasActive = true;
+                break;
+            }
+        }
+        if (!hasActive && m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable()) {
+            for (const DownloadTask &t : m_libtorrentTasks) {
+                if (t.status == QStringLiteral("active") || t.status == QStringLiteral("waiting")) {
+                    hasActive = true;
+                    break;
+                }
+            }
+        }
+        if (hasActive) {
+            intervalMs = 1000;
+        } else if (m_rpc.isWebSocketConnected()) {
+            intervalMs = 5000; // WebSocket push delivers instant notifications when idle
+        } else {
+            intervalMs = 2000;
+        }
+    }
+
+    if (m_pollTimer.interval() != intervalMs) {
+        m_pollTimer.setInterval(intervalMs);
+    }
+}
+
+void AppController::updateMobileKeepAlive() {
+    if (!MobilePlatformHelper::isAndroid()) {
+        return;
+    }
+    if (!m_keepAliveEnabled) {
+        MobilePlatformHelper::stopKeepAliveService();
+        return;
+    }
+    const int active = m_nativeHttp.activeCount();
+    if (active > 0) {
+        MobilePlatformHelper::updateKeepAliveService(active, formatSpeed(m_nativeDownSpeed));
+    } else {
+        MobilePlatformHelper::updateKeepAliveService(0, QString());
+    }
 }
 
 void AppController::initialize() {
@@ -380,27 +676,55 @@ void AppController::initialize() {
             m_recordedCompletedGids.insert(h.gid);
         }
     }
-    if (LibtorrentEngine::isAvailable()) {
-        m_libtorrent.restoreSavedTasks();
-        m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
+
+    if (MobilePlatformHelper::isMobilePlatform()) {
+        m_nativeHttp.restoreSavedTasks();
+        m_nativeHttpTasks = m_nativeHttp.pollTasks(m_nativeDownSpeed);
+        if (MobilePlatformHelper::isAndroid()) {
+            MobilePlatformHelper::requestNotificationPermissionIfNeeded();
+        }
+    } else {
+        if (LibtorrentEngine::isAvailable()) {
+            m_libtorrent.restoreSavedTasks();
+            m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
+        }
+        m_localStartupGrace.restart();
+        m_processManager.refreshBinaryCache();
+        m_processManager.startLocalDaemon(6800, m_localRpcSecret, m_trackerManager.cachedOrDefaultTrackers());
+        if (m_bridgeEnabled) {
+            m_browserBridge.start(BrowserBridgeServer::kDefaultPort);
+        }
     }
 
-    m_localStartupGrace.restart();
-    m_processManager.refreshBinaryCache();
-    m_processManager.startLocalDaemon(6800, m_localRpcSecret, m_trackerManager.cachedOrDefaultTrackers());
-    switchToLocalNode();
-    syncMergedTasks();
+    QSettings settings;
+    const QString lastNodeId = settings.value(QStringLiteral("nodes/lastActiveId"), QStringLiteral("local")).toString();
+    if (lastNodeId != QStringLiteral("local") && !m_nodeProfiles.findById(lastNodeId).id.isEmpty()) {
+        switchToNodeById(lastNodeId);
+    } else {
+        switchToLocalNode();
+    }
 
     resolveAndApplyProxy(false);
-    m_trackerManager.fetchLatestTrackers();
+    m_speedScheduler.startMonitoring();
+    m_clipboardMonitor.start();
+    if (!MobilePlatformHelper::isMobilePlatform()) {
+        m_trackerManager.fetchLatestTrackers();
+    }
     m_pollTimer.start();
+    m_speedSampleTimer.start();
 }
 
 bool AppController::engineMissing() const {
+    if (MobilePlatformHelper::isMobilePlatform()) {
+        return false;
+    }
     return m_activeNodeId == QStringLiteral("local") && !m_rpcConnected && !m_processManager.hasLocalBinary();
 }
 
 bool AppController::engineStopped() const {
+    if (MobilePlatformHelper::isMobilePlatform()) {
+        return false;
+    }
     return m_activeNodeId == QStringLiteral("local") && !m_rpcConnected && m_processManager.hasLocalBinary() && !m_processManager.isRunning();
 }
 
@@ -409,6 +733,9 @@ void AppController::installLocalEngine() {
 }
 
 void AppController::startLocalEngine() {
+    if (MobilePlatformHelper::isMobilePlatform()) {
+        return;
+    }
     m_localStartupGrace.restart();
     m_processManager.refreshBinaryCache();
     m_processManager.startLocalDaemon(6800, m_localRpcSecret, m_trackerManager.cachedOrDefaultTrackers());
@@ -472,6 +799,11 @@ void AppController::startMagnetPreview(const QString &magnetUri) {
         emit previewChanged();
         return;
     }
+    if (useLocalNativeHttp()) {
+        m_previewError = QStringLiteral("移动端本机引擎仅支持 HTTP/HTTPS 直链；请切换至远程 NAS 节点下载磁力/BT 任务");
+        emit previewChanged();
+        return;
+    }
     m_previewTorrentBytes.clear();
     m_previewName.clear();
     m_previewFiles.clear();
@@ -516,6 +848,10 @@ QString AppController::normalizeTargetDir(const QString &dir) const {
 void AppController::submitPreviewDownload(const QString &dir, const QVariantList &selectedIndices) {
     if (m_previewTorrentBytes.isEmpty()) {
         emit toastMessage(QStringLiteral("请先解析种子或磁力链接"));
+        return;
+    }
+    if (useLocalNativeHttp()) {
+        emit toastMessage(QStringLiteral("移动端本机引擎暂不支持 BT 种子，请切换至远程 NAS 节点"));
         return;
     }
     QList<int> indices;
@@ -648,7 +984,7 @@ void AppController::resolveAndApplyProxy(bool notifyUser) {
         } else if (normalized.startsWith(QStringLiteral("socks"), Qt::CaseInsensitive)) {
             manual.isSocksOnly = true;
             manual.socks5ProxyUrl = normalized;
-            manual.summary = QStringLiteral("手动 SOCKS5 代理：%1（libtorrent 生效；aria2 需 HTTP/混合端口）")
+            manual.summary = QStringLiteral("手动 SOCKS5 代理：%1（libtorrent / 本机 HTTP 引擎生效）")
                                  .arg(SystemProxyHelper::redactProxyUrl(normalized));
         } else {
             manual.proxyUrl = normalized;
@@ -658,7 +994,6 @@ void AppController::resolveAndApplyProxy(bool notifyUser) {
         return;
     }
 
-    // Async system proxy detection (prevents UI freeze on Windows WPAD / macOS PAC)
     const quint64 gen = ++m_proxyDetectGen;
     m_proxyStatusSummary = QStringLiteral("正在检测系统代理...");
     m_systemProxyPreview = m_proxyStatusSummary;
@@ -690,6 +1025,7 @@ void AppController::updateAuxiliaryNetworkProxies() {
     m_rpc.setExternalNetworkProxy(auxProxy);
     m_trackerManager.setNetworkProxy(auxProxy);
     m_installer.setNetworkProxy(auxProxy);
+    m_nativeHttp.setProxy(auxProxy);
 }
 
 void AppController::applyResolvedProxy(const ProxyDetectionResult &detected, bool notifyUser) {
@@ -704,8 +1040,7 @@ void AppController::applyResolvedProxy(const ProxyDetectionResult &detected, boo
         m_libtorrent.setProxy(m_effectiveLtProxyUrl);
     }
 
-    // Never overwrite a remote NAS's global proxy with desktop local proxy settings
-    if (m_activeNodeId == QStringLiteral("local") && m_rpcConnected) {
+    if (m_activeNodeId == QStringLiteral("local") && !useLocalNativeHttp() && m_rpcConnected) {
         m_rpc.setGlobalProxy(m_effectiveProxyUrl, m_effectiveNoProxy);
         if (notifyUser) {
             m_rpc.applyProxyToRunningTasks(m_effectiveProxyUrl, m_effectiveNoProxy);
@@ -720,11 +1055,33 @@ void AppController::applyResolvedProxy(const ProxyDetectionResult &detected, boo
 
 void AppController::switchToLocalNode() {
     m_activeNodeId = QStringLiteral("local");
-    m_activeNodeLabel = QStringLiteral("本机 · 127.0.0.1:6800");
     m_removedGids.clear();
     m_aria2Tasks.clear();
     m_aria2DownSpeed = 0;
     m_aria2UpSpeed = 0;
+    m_speedScheduler.clearHistory();
+
+    QSettings settings;
+    settings.setValue(QStringLiteral("nodes/lastActiveId"), m_activeNodeId);
+
+    if (MobilePlatformHelper::isMobilePlatform()) {
+        m_rpc.disconnectWebSocket();
+        m_rpcConnected = false;
+        m_activeNodeLabel = QStringLiteral("本机 · 内置 HTTP 引擎");
+        m_statusBanner = QStringLiteral("本机就绪 · HTTP/HTTPS 断点续传");
+        m_nativeHttpTasks = m_nativeHttp.pollTasks(m_nativeDownSpeed);
+        m_globalDownSpeed = m_nativeDownSpeed;
+        m_globalUpSpeed = 0;
+        m_browserBridge.setActiveNodeSummary(m_activeNodeLabel);
+        syncMergedTasks();
+        updateAdaptivePollInterval();
+        emit speedChanged();
+        emit stateChanged();
+        return;
+    }
+
+    m_activeNodeLabel = QStringLiteral("本机 · 127.0.0.1:6800");
+    m_browserBridge.setActiveNodeSummary(m_activeNodeLabel);
     m_rpc.setEndpoint(QUrl(QStringLiteral("http://127.0.0.1:6800/jsonrpc")), m_localRpcSecret);
     if (!m_processManager.isRunning() && m_processManager.hasLocalBinary()) {
         m_localStartupGrace.restart();
@@ -738,40 +1095,88 @@ void AppController::switchToLocalNode() {
         m_rpc.refreshAll();
     }
     syncMergedTasks();
+    updateAdaptivePollInterval();
     emit stateChanged();
 }
 
-void AppController::switchToRemoteNode(const QString &url, const QString &secret) {
-    QString cleanUrl = url.trimmed();
-    if (cleanUrl.isEmpty()) {
-        cleanUrl = m_remoteRpcUrl;
-    }
-    if (!cleanUrl.contains(QStringLiteral("://"))) {
-        cleanUrl = QStringLiteral("http://") + cleanUrl;
-    }
-    const QUrl parsed(cleanUrl, QUrl::StrictMode);
-    if (!parsed.isValid() || parsed.host().isEmpty()) {
+void AppController::switchToRemoteNode(const QString &url, const QString &secret, const QString &name) {
+    const QString normUrl = NodeProfileManager::normalizeRpcUrl(url.trimmed().isEmpty() ? m_remoteRpcUrl : url);
+    if (normUrl.isEmpty()) {
         emit toastMessage(QStringLiteral("远程 RPC 地址格式无效，例如 http://192.168.1.100:6800/jsonrpc"));
         return;
     }
+    const QString profileId = m_nodeProfiles.saveProfile(QString(), name, normUrl, secret.trimmed());
+    switchToNodeById(profileId);
+}
 
-    m_remoteRpcUrl = parsed.toString();
-    m_remoteRpcSecret = secret.trimmed();
+QString AppController::saveRemoteNode(const QString &id,
+                                      const QString &name,
+                                      const QString &url,
+                                      const QString &secret) {
+    const QString savedId = m_nodeProfiles.saveProfile(id, name, url, secret);
+    if (savedId.isEmpty()) {
+        emit toastMessage(QStringLiteral("节点 RPC 地址格式无效，请检查 http(s)://host:port/jsonrpc"));
+        return {};
+    }
+    if (m_activeNodeId == savedId) {
+        switchToNodeById(savedId);
+    } else {
+        emit toastMessage(QStringLiteral("已保存远程节点配置"));
+    }
+    return savedId;
+}
+
+void AppController::deleteRemoteNode(const QString &id) {
+    if (id == QStringLiteral("local") || id.trimmed().isEmpty()) {
+        return;
+    }
+    const bool wasActive = (m_activeNodeId == id);
+    if (m_nodeProfiles.removeProfile(id)) {
+        emit toastMessage(QStringLiteral("已删除远程节点"));
+        if (wasActive) {
+            switchToLocalNode();
+        }
+    }
+}
+
+void AppController::switchToNodeById(const QString &nodeId) {
+    if (nodeId == QStringLiteral("local") || nodeId.trimmed().isEmpty()) {
+        switchToLocalNode();
+        return;
+    }
+    const RemoteNodeProfile profile = m_nodeProfiles.findById(nodeId);
+    if (profile.id.isEmpty()) {
+        emit toastMessage(QStringLiteral("未找到该远程节点配置"));
+        return;
+    }
+
+    const QUrl parsed(profile.url, QUrl::StrictMode);
+    if (!parsed.isValid() || parsed.host().isEmpty()) {
+        emit toastMessage(QStringLiteral("远程 RPC 地址格式无效"));
+        return;
+    }
+
+    m_remoteRpcUrl = profile.url;
+    m_remoteRpcSecret = profile.secret;
     QSettings settings;
     settings.setValue(QStringLiteral("remote/url"), m_remoteRpcUrl);
     settings.setValue(QStringLiteral("remote/secret"), m_remoteRpcSecret);
+    settings.setValue(QStringLiteral("nodes/lastActiveId"), profile.id);
 
-    m_activeNodeId = QStringLiteral("remote");
-    m_activeNodeLabel = QStringLiteral("远程 · ") + parsed.host();
+    m_activeNodeId = profile.id;
+    m_activeNodeLabel = QStringLiteral("远程 · ") + profile.name;
+    m_browserBridge.setActiveNodeSummary(m_activeNodeLabel);
     m_removedGids.clear();
     m_aria2Tasks.clear();
     m_aria2DownSpeed = 0;
     m_aria2UpSpeed = 0;
     m_globalDownSpeed = 0;
     m_globalUpSpeed = 0;
+    m_speedScheduler.clearHistory();
     m_rpc.setEndpoint(parsed, m_remoteRpcSecret);
     m_rpc.refreshAll();
     syncMergedTasks();
+    updateAdaptivePollInterval();
     emit speedChanged();
     emit stateChanged();
 }
@@ -806,6 +1211,20 @@ void AppController::addUri(const QString &uri, const QString &dir, int split) {
     }
     const QString targetDir = normalizeTargetDir(dir);
 
+    if (useLocalNativeHttp()) {
+        if (trimmed.startsWith(QStringLiteral("magnet:"), Qt::CaseInsensitive)) {
+            emit toastMessage(QStringLiteral("移动端本机引擎支持 HTTP/HTTPS 直链；BT/磁力任务请切换至远程 NAS 节点"));
+            return;
+        }
+        const QString gid = m_nativeHttp.addUri(trimmed, targetDir);
+        if (!gid.isEmpty()) {
+            emit toastMessage(QStringLiteral("已开始本机下载任务"));
+        } else {
+            emit toastMessage(QStringLiteral("仅支持有效的 HTTP / HTTPS 下载链接"));
+        }
+        return;
+    }
+
     if (useLocalLibtorrent() && trimmed.startsWith(QStringLiteral("magnet:"), Qt::CaseInsensitive)) {
         const QStringList trackers = m_trackerManager.cachedOrDefaultTrackers().split(QLatin1Char(','), Qt::SkipEmptyParts);
         QString err;
@@ -828,6 +1247,16 @@ void AppController::addUri(const QString &uri, const QString &dir, int split) {
 void AppController::toggleTask(const QString &gid, const QString &status) {
     if (status == QStringLiteral("error")) {
         retryTask(gid);
+        return;
+    }
+    if (NativeHttpEngine::isNativeGid(gid)) {
+        if (status == QStringLiteral("active") || status == QStringLiteral("waiting")) {
+            m_nativeHttp.pauseTask(gid);
+            emit toastMessage(QStringLiteral("已暂停任务"));
+        } else if (status == QStringLiteral("paused")) {
+            m_nativeHttp.resumeTask(gid);
+            emit toastMessage(QStringLiteral("已断点续传"));
+        }
         return;
     }
     if (LibtorrentEngine::isLibtorrentGid(gid)) {
@@ -853,6 +1282,11 @@ void AppController::toggleTask(const QString &gid, const QString &status) {
 
 void AppController::retryTask(const QString &gid) {
     if (gid.trimmed().isEmpty()) {
+        return;
+    }
+    if (NativeHttpEngine::isNativeGid(gid)) {
+        m_nativeHttp.retryTask(gid);
+        emit toastMessage(QStringLiteral("正在重试下载任务"));
         return;
     }
     if (LibtorrentEngine::isLibtorrentGid(gid)) {
@@ -913,6 +1347,7 @@ void AppController::removeTask(const QString &gid, const QString &status, bool d
         }
     };
     findInList(m_aria2Tasks);
+    if (!foundSnapshot) findInList(m_nativeHttpTasks);
     if (!foundSnapshot) findInList(m_historyTasks);
 
     if (m_activeNodeId == QStringLiteral("local") && m_historyDb.isOpen()) {
@@ -922,6 +1357,15 @@ void AppController::removeTask(const QString &gid, const QString &status, bool d
         m_historyTasks.erase(std::remove_if(m_historyTasks.begin(), m_historyTasks.end(),
                                             [&gid](const DownloadTask &h) { return h.gid == gid; }),
                              m_historyTasks.end());
+    }
+
+    if (NativeHttpEngine::isNativeGid(gid)) {
+        m_nativeHttp.removeTask(gid, deleteFiles);
+        if (deleteFiles && foundSnapshot) {
+            deleteLocalTaskFiles(snapshot);
+        }
+        emit toastMessage(deleteFiles ? QStringLiteral("已移除任务并删除本地文件") : QStringLiteral("已移除任务"));
+        return;
     }
 
     if (LibtorrentEngine::isLibtorrentGid(gid)) {
@@ -984,6 +1428,10 @@ void AppController::updateSelectedFiles(const QString &gid, const QVariantList &
 }
 
 void AppController::pauseAll() {
+    if (useLocalNativeHttp()) {
+        m_nativeHttp.pauseAll();
+        return;
+    }
     if (m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable()) {
         m_libtorrent.pauseAll();
         m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
@@ -995,6 +1443,10 @@ void AppController::pauseAll() {
 }
 
 void AppController::unpauseAll() {
+    if (useLocalNativeHttp()) {
+        m_nativeHttp.resumeAll();
+        return;
+    }
     if (m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable()) {
         m_libtorrent.resumeAll();
         m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
@@ -1017,6 +1469,18 @@ void AppController::openTaskLocation(const QString &dir, const QString &filePath
         resolvedFile = QDir(targetDir).filePath(resolvedFile);
     }
 
+#if defined(Q_OS_IOS)
+    emit toastMessage(QStringLiteral("文件已保存至「文件 App › 我的 iPhone › AriaFlow」"));
+    return;
+#elif defined(Q_OS_ANDROID)
+    if (!resolvedFile.isEmpty() && QFileInfo::exists(resolvedFile)) {
+        if (QDesktopServices::openUrl(QUrl::fromLocalFile(resolvedFile))) {
+            return;
+        }
+    }
+    emit toastMessage(QStringLiteral("保存路径：") + targetDir);
+    return;
+#else
     if (!resolvedFile.isEmpty() && QFileInfo::exists(resolvedFile) &&
         (targetDir.isEmpty() || isPathWithinDirectory(resolvedFile, targetDir))) {
 #ifdef Q_OS_MACOS
@@ -1073,6 +1537,7 @@ void AppController::openTaskLocation(const QString &dir, const QString &filePath
     } else {
         emit toastMessage(QStringLiteral("目录不存在：") + targetDir);
     }
+#endif
 }
 
 void AppController::copyToClipboard(const QString &text, const QString &label) {
@@ -1080,6 +1545,7 @@ void AppController::copyToClipboard(const QString &text, const QString &label) {
     if (trimmed.isEmpty()) {
         return;
     }
+    m_clipboardMonitor.ignoreText(trimmed);
     if (QClipboard *cb = QGuiApplication::clipboard()) {
         cb->setText(trimmed);
         emit toastMessage(QStringLiteral("已复制%1到剪贴板").arg(label));

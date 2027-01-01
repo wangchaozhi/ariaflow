@@ -7,7 +7,9 @@
 #include <QFileInfo>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
 #include <QProcessEnvironment>
+#endif
 #include <QStandardPaths>
 #include <QUrl>
 

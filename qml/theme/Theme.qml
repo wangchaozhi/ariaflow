@@ -45,6 +45,8 @@ QtObject {
     function revealLabel() {
         if (Qt.platform.os === "osx") return "在访达中显示"
         if (Qt.platform.os === "windows") return "在资源管理器中显示"
+        if (Qt.platform.os === "ios") return "在「文件」App 查看"
+        if (Qt.platform.os === "android") return "打开 / 查看路径"
         return "打开所在目录"
     }
 

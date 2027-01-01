@@ -37,6 +37,12 @@ Dialog {
         urlInput.forceActiveFocus()
     }
 
+    function openWithUrl(urlText) {
+        openFresh()
+        urlInput.text = String(urlText || "").trim()
+        urlInput.cursorPosition = urlInput.text.length
+    }
+
     function openWithTorrentUrl(fileUrl) {
         openFresh()
         appController.parseTorrentFile(fileUrl)
@@ -667,7 +673,7 @@ Dialog {
 
                         Button {
                             id: browseDirBtn
-                            visible: appController.activeNodeId === "local"
+                            visible: appController.activeNodeId === "local" && !appController.isIos
                             implicitHeight: 36
                             leftPadding: 12
                             rightPadding: 12

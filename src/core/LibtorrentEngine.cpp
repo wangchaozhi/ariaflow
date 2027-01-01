@@ -12,6 +12,7 @@
 #include <QSet>
 #include <QStandardPaths>
 #include <QUrl>
+#include <limits>
 
 #ifdef ARIAFLOW_HAS_LIBTORRENT
 #include <libtorrent/alert_types.hpp>
@@ -434,6 +435,24 @@ void LibtorrentEngine::setProxy(const QString &proxyUrl) {
     m_impl->session->apply_settings(pack);
 #else
     Q_UNUSED(proxyUrl);
+#endif
+}
+
+void LibtorrentEngine::setGlobalSpeedLimits(qint64 maxDownloadBytesPerSec, qint64 maxUploadBytesPerSec) {
+#ifdef ARIAFLOW_HAS_LIBTORRENT
+    if (!m_impl || !m_impl->session) {
+        return;
+    }
+    const qint64 maxInt = static_cast<qint64>(std::numeric_limits<int>::max());
+    const int downLimit = static_cast<int>(qBound(qint64{0}, maxDownloadBytesPerSec, maxInt));
+    const int upLimit = static_cast<int>(qBound(qint64{0}, maxUploadBytesPerSec, maxInt));
+    lt::settings_pack pack;
+    pack.set_int(lt::settings_pack::download_rate_limit, downLimit);
+    pack.set_int(lt::settings_pack::upload_rate_limit, upLimit);
+    m_impl->session->apply_settings(pack);
+#else
+    Q_UNUSED(maxDownloadBytesPerSec);
+    Q_UNUSED(maxUploadBytesPerSec);
 #endif
 }
 
