@@ -41,7 +41,13 @@ AppController::AppController(QObject *parent)
     });
 
     connect(&m_rpc, &Aria2RpcClient::tasksUpdated, this, [this](const QList<DownloadTask> &tasks) {
-        m_aria2Tasks = tasks;
+        m_aria2Tasks.clear();
+        m_aria2Tasks.reserve(tasks.size());
+        for (const DownloadTask &t : tasks) {
+            if (!m_removedGids.contains(t.gid)) {
+                m_aria2Tasks.append(t);
+            }
+        }
         if (m_activeNodeId == QStringLiteral("local")) {
             recordCompletedTasks(m_aria2Tasks, QStringLiteral("aria2"));
         }
@@ -499,6 +505,7 @@ void AppController::toggleTask(const QString &gid, const QString &status) {
 }
 
 void AppController::removeTask(const QString &gid, const QString &status) {
+    m_removedGids.insert(gid);
     if (m_historyDb.isOpen()) {
         m_historyDb.removeByGid(gid);
         m_recordedCompletedGids.remove(gid);
@@ -511,6 +518,9 @@ void AppController::removeTask(const QString &gid, const QString &status) {
         emit toastMessage(QStringLiteral("已移除 BT 任务"));
         return;
     }
+    m_aria2Tasks.erase(std::remove_if(m_aria2Tasks.begin(), m_aria2Tasks.end(),
+                                      [&gid](const DownloadTask &t) { return t.gid == gid; }),
+                       m_aria2Tasks.end());
     const bool stopped = (status == QStringLiteral("complete") || status == QStringLiteral("error") || status == QStringLiteral("removed"));
     m_rpc.remove(gid, stopped);
     syncMergedTasks();

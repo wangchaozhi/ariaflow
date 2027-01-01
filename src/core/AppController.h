@@ -122,6 +122,7 @@ private:
     QList<DownloadTask> m_libtorrentTasks;
     QList<DownloadTask> m_historyTasks;
     QSet<QString> m_recordedCompletedGids;
+    QSet<QString> m_removedGids;
     qint64 m_aria2DownSpeed = 0;
     qint64 m_aria2UpSpeed = 0;
     qint64 m_ltDownSpeed = 0;
