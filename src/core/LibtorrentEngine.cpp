@@ -323,7 +323,7 @@ QList<DownloadTask> LibtorrentEngine::pollTasks(qint64 &outDownSpeed, qint64 &ou
         const lt::torrent_status st = h.status(lt::torrent_handle::query_pieces | lt::torrent_handle::query_name);
 
         DownloadTask t;
-        t.gid = Impl::hashToGid(st.info_hashes);
+        t.gid = gid;
         t.protocol = QStringLiteral("BT");
         t.name = QString::fromStdString(st.name);
         if (t.name.isEmpty()) {
