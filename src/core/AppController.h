@@ -4,6 +4,7 @@
 #include <QString>
 #include <QTimer>
 
+#include "Aria2EngineInstaller.h"
 #include "Aria2ProcessManager.h"
 #include "Aria2RpcClient.h"
 #include "TaskListModel.h"
@@ -24,6 +25,9 @@ class AppController : public QObject {
     Q_PROPERTY(QString effectiveProxyUrl READ effectiveProxyUrl NOTIFY proxyChanged)
     Q_PROPERTY(QString proxyStatusSummary READ proxyStatusSummary NOTIFY proxyChanged)
     Q_PROPERTY(QString proxyBadgeLabel READ proxyBadgeLabel NOTIFY proxyChanged)
+    Q_PROPERTY(bool engineMissing READ engineMissing NOTIFY stateChanged)
+    Q_PROPERTY(bool engineInstalling READ engineInstalling NOTIFY engineInstallChanged)
+    Q_PROPERTY(QString engineInstallStatus READ engineInstallStatus NOTIFY engineInstallChanged)
 public:
     explicit AppController(QObject *parent = nullptr);
 
@@ -41,8 +45,12 @@ public:
     QString effectiveProxyUrl() const { return m_effectiveProxyUrl; }
     QString proxyStatusSummary() const { return m_proxyStatusSummary; }
     QString proxyBadgeLabel() const;
+    bool engineMissing() const;
+    bool engineInstalling() const { return m_installer.isInstalling(); }
+    QString engineInstallStatus() const { return m_engineInstallStatus; }
 
     Q_INVOKABLE void initialize();
+    Q_INVOKABLE void installLocalEngine();
     Q_INVOKABLE void switchToLocalNode();
     Q_INVOKABLE void switchToRemoteNode(const QString &url, const QString &secret);
     Q_INVOKABLE void setProxyConfig(const QString &mode, const QString &manualUrl);
@@ -61,6 +69,7 @@ signals:
     void stateChanged();
     void speedChanged();
     void proxyChanged();
+    void engineInstallChanged();
     void toastMessage(const QString &message);
 
 private:
@@ -68,6 +77,7 @@ private:
     TaskListModel m_taskModel;
     Aria2RpcClient m_rpc;
     Aria2ProcessManager m_processManager;
+    Aria2EngineInstaller m_installer;
     QTimer m_pollTimer;
 
     bool m_rpcConnected = false;
@@ -81,4 +91,5 @@ private:
     QString m_manualProxyUrl;
     QString m_effectiveProxyUrl;
     QString m_proxyStatusSummary;
+    QString m_engineInstallStatus;
 };

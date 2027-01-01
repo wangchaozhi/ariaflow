@@ -311,6 +311,63 @@ ApplicationWindow {
             }
         }
 
+        // Missing Engine Auto-Install Banner
+        Rectangle {
+            Layout.fillWidth: true
+            visible: appController.engineMissing || appController.engineInstalling
+            implicitHeight: visible ? 44 : 0
+            color: Qt.alpha(Theme.warning, Theme.darkMode ? 0.16 : 0.12)
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: Qt.alpha(Theme.warning, 0.35)
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                spacing: 10
+
+                Label {
+                    Layout.fillWidth: true
+                    text: appController.engineInstalling
+                          ? (appController.engineInstallStatus.length > 0 ? appController.engineInstallStatus : "正在自动适配并安装 aria2 引擎...")
+                          : "未检测到本机 aria2c 下载引擎（可一键自动安装，或点击顶部节点切换至远程 NAS）"
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    color: Theme.textPrimary
+                    elide: Text.ElideRight
+                }
+
+                Button {
+                    implicitHeight: 28
+                    leftPadding: 12
+                    rightPadding: 12
+                    enabled: !appController.engineInstalling
+
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: !parent.enabled ? Qt.alpha(Theme.primary, 0.45) : (parent.hovered ? Theme.primaryHover : Theme.primary)
+                    }
+
+                    contentItem: Label {
+                        text: appController.engineInstalling ? "安装中..." : "一键自动安装引擎"
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        color: Theme.textOnPrimary
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    onClicked: appController.installLocalEngine()
+                }
+            }
+        }
+
         // 3-Column Body
         RowLayout {
             Layout.fillWidth: true

@@ -23,6 +23,8 @@ add_executable(ariaflow_proxy_tests
     test_system_proxy.cpp
     ../src/core/SystemProxyHelper.h
     ../src/core/SystemProxyHelper.cpp
+    ../src/core/Aria2EngineInstaller.h
+    ../src/core/Aria2EngineInstaller.cpp
 )
 
 target_include_directories(ariaflow_proxy_tests PRIVATE

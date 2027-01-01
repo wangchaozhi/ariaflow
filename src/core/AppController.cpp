@@ -45,6 +45,22 @@ AppController::AppController(QObject *parent)
         }
     });
 
+    connect(&m_installer, &Aria2EngineInstaller::installingChanged, this, &AppController::engineInstallChanged);
+    connect(&m_installer, &Aria2EngineInstaller::progressMessage, this, [this](const QString &msg) {
+        m_engineInstallStatus = msg;
+        emit engineInstallChanged();
+    });
+    connect(&m_installer, &Aria2EngineInstaller::installFinished, this, [this](bool success, const QString &msg) {
+        m_engineInstallStatus = msg;
+        emit engineInstallChanged();
+        emit toastMessage(msg);
+        if (success) {
+            m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl);
+            m_rpc.refreshAll();
+        }
+        emit stateChanged();
+    });
+
     QSettings settings;
     m_proxyMode = settings.value(QStringLiteral("network/proxyMode"), QStringLiteral("system")).toString();
     m_manualProxyUrl = settings.value(QStringLiteral("network/manualProxyUrl")).toString();
@@ -58,6 +74,14 @@ void AppController::initialize() {
     m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl);
     switchToLocalNode();
     m_pollTimer.start();
+}
+
+bool AppController::engineMissing() const {
+    return m_activeNodeId == QStringLiteral("local") && !m_rpcConnected && !m_processManager.isRunning();
+}
+
+void AppController::installLocalEngine() {
+    m_installer.install();
 }
 
 QString AppController::proxyBadgeLabel() const {
@@ -77,6 +101,22 @@ void AppController::setProxyConfig(const QString &mode, const QString &manualUrl
         m_proxyMode = QStringLiteral("system");
     }
     m_manualProxyUrl = manualUrl.trimmed();
+
+    connect(&m_installer, &Aria2EngineInstaller::installingChanged, this, &AppController::engineInstallChanged);
+    connect(&m_installer, &Aria2EngineInstaller::progressMessage, this, [this](const QString &msg) {
+        m_engineInstallStatus = msg;
+        emit engineInstallChanged();
+    });
+    connect(&m_installer, &Aria2EngineInstaller::installFinished, this, [this](bool success, const QString &msg) {
+        m_engineInstallStatus = msg;
+        emit engineInstallChanged();
+        emit toastMessage(msg);
+        if (success) {
+            m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl);
+            m_rpc.refreshAll();
+        }
+        emit stateChanged();
+    });
 
     QSettings settings;
     settings.setValue(QStringLiteral("network/proxyMode"), m_proxyMode);

@@ -25,6 +25,8 @@ qt_add_executable(AriaFlow
     src/core/SystemProxyHelper.cpp
     src/core/Aria2RpcClient.h
     src/core/Aria2RpcClient.cpp
+    src/core/Aria2EngineInstaller.h
+    src/core/Aria2EngineInstaller.cpp
     src/core/Aria2ProcessManager.h
     src/core/Aria2ProcessManager.cpp
     src/core/TaskListModel.h

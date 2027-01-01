@@ -1,6 +1,7 @@
 #include <QtTest/QtTest>
 
 #include "SystemProxyHelper.h"
+#include "Aria2EngineInstaller.h"
 
 class TestSystemProxy : public QObject {
     Q_OBJECT
@@ -8,6 +9,7 @@ class TestSystemProxy : public QObject {
 private slots:
     void testNormalizeManualProxy();
     void testFromNetworkProxy();
+    void testEngineCandidatePriority();
 };
 
 void TestSystemProxy::testNormalizeManualProxy() {
@@ -40,6 +42,13 @@ void TestSystemProxy::testFromNetworkProxy() {
     const ProxyDetectionResult socksRes = SystemProxyHelper::fromNetworkProxy(socksProxy);
     QVERIFY(socksRes.proxyUrl.isEmpty());
     QVERIFY(socksRes.isSocksOnly);
+}
+
+void TestSystemProxy::testEngineCandidatePriority() {
+    const QStringList candidates = Aria2EngineInstaller::candidateBinaryPaths();
+    QVERIFY(candidates.size() >= 2);
+    QCOMPARE(candidates.at(0), Aria2EngineInstaller::bundledBinaryPath());
+    QCOMPARE(candidates.at(1), Aria2EngineInstaller::managedBinaryPath());
 }
 
 QTEST_GUILESS_MAIN(TestSystemProxy)

@@ -1,4 +1,5 @@
 #include "Aria2ProcessManager.h"
+#include "Aria2EngineInstaller.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -23,15 +24,7 @@ Aria2ProcessManager::~Aria2ProcessManager() {
 }
 
 QString Aria2ProcessManager::findAria2Binary() const {
-    const QString fromPath = QStandardPaths::findExecutable(QStringLiteral("aria2c"));
-    if (!fromPath.isEmpty()) {
-        return fromPath;
-    }
-    const QStringList candidates = {
-        QStringLiteral("/opt/homebrew/bin/aria2c"),
-        QStringLiteral("/usr/local/bin/aria2c"),
-        QStringLiteral("/usr/bin/aria2c")
-    };
+    const QStringList candidates = Aria2EngineInstaller::candidateBinaryPaths();
     for (const QString &p : candidates) {
         if (QFileInfo::exists(p) && QFileInfo(p).isExecutable()) {
             return p;
