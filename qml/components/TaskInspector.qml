@@ -175,11 +175,17 @@ Rectangle {
         }
     }
 
-    // Detail content
-    Flickable {
+    // Detail content + pinned bottom action bar
+    ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
         visible: root.hasTask
+        spacing: 0
+
+    Flickable {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.margins: 16
+        Layout.bottomMargin: 8
         clip: true
         contentWidth: width
         contentHeight: detailColumn.implicitHeight
@@ -317,49 +323,86 @@ Rectangle {
                 }
             }
 
-            // Metrics Grid
+            // Metrics Grid (static items — never destroyed on poll refresh)
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
                 columnSpacing: 10
                 rowSpacing: 10
 
-                Repeater {
-                    model: root.hasTask ? [
-                        { label: "大小进度", value: appController.formatBytes(Number(root.taskData.completedLength || 0)) + " / " + appController.formatBytes(Number(root.taskData.totalLength || 0)) },
-                        { label: "下载速度", value: appController.formatSpeed(Number(root.taskData.downloadSpeed || 0)) },
-                        { label: "上传速度", value: appController.formatSpeed(Number(root.taskData.uploadSpeed || 0)) },
-                        { label: "活动连接", value: String(root.taskData.connections || 0) + " 个" }
-                    ] : []
-
-                    delegate: Rectangle {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        implicitHeight: 54
-                        radius: Theme.radiusControl
-                        color: Theme.inputBg
-                        border.width: 1
-                        border.color: Theme.border
-
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 8
-                            spacing: 2
-
-                            Label {
-                                text: modelData.label
-                                font.pixelSize: 11
-                                color: Theme.textSecondary
-                            }
-
-                            Label {
-                                Layout.fillWidth: true
-                                text: modelData.value
-                                font.pixelSize: 13
-                                font.weight: Font.DemiBold
-                                color: Theme.textPrimary
-                                elide: Text.ElideRight
-                            }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 54
+                    radius: Theme.radiusControl
+                    color: Theme.inputBg
+                    border.width: 1
+                    border.color: Theme.border
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 2
+                        Label { text: "大小进度"; font.pixelSize: 11; color: Theme.textSecondary }
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.hasTask ? (appController.formatBytes(Number(root.taskData.completedLength || 0)) + " / " + appController.formatBytes(Number(root.taskData.totalLength || 0))) : "-"
+                            font.pixelSize: 13; font.weight: Font.DemiBold; color: Theme.textPrimary; elide: Text.ElideRight
+                        }
+                    }
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 54
+                    radius: Theme.radiusControl
+                    color: Theme.inputBg
+                    border.width: 1
+                    border.color: Theme.border
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 2
+                        Label { text: "下载速度"; font.pixelSize: 11; color: Theme.textSecondary }
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.hasTask ? appController.formatSpeed(Number(root.taskData.downloadSpeed || 0)) : "-"
+                            font.pixelSize: 13; font.weight: Font.DemiBold; color: Theme.textPrimary; elide: Text.ElideRight
+                        }
+                    }
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 54
+                    radius: Theme.radiusControl
+                    color: Theme.inputBg
+                    border.width: 1
+                    border.color: Theme.border
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 2
+                        Label { text: "上传速度"; font.pixelSize: 11; color: Theme.textSecondary }
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.hasTask ? appController.formatSpeed(Number(root.taskData.uploadSpeed || 0)) : "-"
+                            font.pixelSize: 13; font.weight: Font.DemiBold; color: Theme.textPrimary; elide: Text.ElideRight
+                        }
+                    }
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 54
+                    radius: Theme.radiusControl
+                    color: Theme.inputBg
+                    border.width: 1
+                    border.color: Theme.border
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 2
+                        Label { text: "活动连接"; font.pixelSize: 11; color: Theme.textSecondary }
+                        Label {
+                            Layout.fillWidth: true
+                            text: root.hasTask ? (String(root.taskData.connections || 0) + " 个") : "-"
+                            font.pixelSize: 13; font.weight: Font.DemiBold; color: Theme.textPrimary; elide: Text.ElideRight
                         }
                     }
                 }
@@ -637,63 +680,70 @@ Rectangle {
                     }
                 }
             }
+        }
+    }
 
-            // Quick Actions
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                visible: root.hasTask
+    // Pinned Bottom Action Bar (never displaced by list refresh or scroll)
+    Rectangle {
+        Layout.fillWidth: true
+        height: 1
+        color: Theme.border
+    }
 
-                Button {
-                    Layout.fillWidth: true
-                    visible: root.taskStatus !== "complete" && root.taskStatus !== "removed"
-                    implicitHeight: 36
+    RowLayout {
+        Layout.fillWidth: true
+        Layout.margins: 14
+        spacing: 10
 
-                    background: Rectangle {
-                        radius: Theme.radiusControl
-                        color: parent.hovered ? Theme.primaryHover : Theme.primary
-                    }
+        Button {
+            Layout.fillWidth: true
+            visible: root.taskStatus !== "complete" && root.taskStatus !== "removed"
+            implicitHeight: 36
 
-                    contentItem: Label {
-                        text: (root.taskStatus === "active" || root.taskStatus === "waiting") ? "暂停任务" : "继续下载"
-                        font.pixelSize: 13
-                        font.weight: Font.Medium
-                        color: Theme.textOnPrimary
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
+            background: Rectangle {
+                radius: Theme.radiusControl
+                color: parent.hovered ? Theme.primaryHover : Theme.primary
+            }
 
-                    onClicked: appController.toggleTask(String(root.taskData.gid), root.taskStatus)
-                }
+            contentItem: Label {
+                text: (root.taskStatus === "active" || root.taskStatus === "waiting") ? "暂停任务" : "继续下载"
+                font.pixelSize: 13
+                font.weight: Font.Medium
+                color: Theme.textOnPrimary
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
 
-                Button {
-                    Layout.fillWidth: true
-                    implicitHeight: 36
+            onClicked: appController.toggleTask(String(root.taskData.gid), root.taskStatus)
+        }
 
-                    background: Rectangle {
-                        radius: Theme.radiusControl
-                        color: parent.hovered ? Qt.alpha(Theme.error, 0.16) : "transparent"
-                        border.width: 1
-                        border.color: Theme.error
-                    }
+        Button {
+            Layout.fillWidth: true
+            implicitHeight: 36
 
-                    contentItem: Label {
-                        text: "移除任务"
-                        font.pixelSize: 13
-                        font.weight: Font.Medium
-                        color: Theme.error
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
+            background: Rectangle {
+                radius: Theme.radiusControl
+                color: parent.hovered ? Qt.alpha(Theme.error, 0.16) : "transparent"
+                border.width: 1
+                border.color: Theme.error
+            }
 
-                    onClicked: {
-                        appController.removeTask(String(root.taskData.gid), root.taskStatus)
-                        if (root.compact) {
-                            root.closeRequested()
-                        }
-                    }
+            contentItem: Label {
+                text: "移除任务"
+                font.pixelSize: 13
+                font.weight: Font.Medium
+                color: Theme.error
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+
+            onClicked: {
+                appController.removeTask(String(root.taskData.gid), root.taskStatus)
+                if (root.compact) {
+                    root.closeRequested()
                 }
             }
         }
+    }
     }
 }

@@ -407,10 +407,12 @@ void AppController::removeTask(const QString &gid, const QString &status) {
         m_libtorrent.removeTask(gid);
         m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
         syncMergedTasks();
+        emit toastMessage(QStringLiteral("已移除 BT 任务"));
         return;
     }
     const bool stopped = (status == QStringLiteral("complete") || status == QStringLiteral("error") || status == QStringLiteral("removed"));
     m_rpc.remove(gid, stopped);
+    emit toastMessage(QStringLiteral("已移除任务"));
 }
 
 void AppController::updateSelectedFiles(const QString &gid, const QVariantList &selectedIndices) {
