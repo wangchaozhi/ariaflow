@@ -116,3 +116,7 @@ bool Aria2ProcessManager::isRunning() const {
     return m_process.state() == QProcess::Running;
 #endif
 }
+
+bool Aria2ProcessManager::hasLocalBinary() const {
+    return !findAria2Binary().isEmpty();
+}

@@ -86,11 +86,21 @@ void AppController::initialize() {
 }
 
 bool AppController::engineMissing() const {
-    return m_activeNodeId == QStringLiteral("local") && !m_rpcConnected && !m_processManager.isRunning();
+    return m_activeNodeId == QStringLiteral("local") && !m_rpcConnected && !m_processManager.hasLocalBinary();
+}
+
+bool AppController::engineStopped() const {
+    return m_activeNodeId == QStringLiteral("local") && !m_rpcConnected && m_processManager.hasLocalBinary() && !m_processManager.isRunning();
 }
 
 void AppController::installLocalEngine() {
     m_installer.install();
+}
+
+void AppController::startLocalEngine() {
+    m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl, m_trackerManager.cachedOrDefaultTrackers());
+    m_rpc.refreshAll();
+    emit stateChanged();
 }
 
 QString AppController::proxyBadgeLabel() const {

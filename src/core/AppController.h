@@ -27,6 +27,7 @@ class AppController : public QObject {
     Q_PROPERTY(QString proxyStatusSummary READ proxyStatusSummary NOTIFY proxyChanged)
     Q_PROPERTY(QString proxyBadgeLabel READ proxyBadgeLabel NOTIFY proxyChanged)
     Q_PROPERTY(bool engineMissing READ engineMissing NOTIFY stateChanged)
+    Q_PROPERTY(bool engineStopped READ engineStopped NOTIFY stateChanged)
     Q_PROPERTY(bool engineInstalling READ engineInstalling NOTIFY engineInstallChanged)
     Q_PROPERTY(QString engineInstallStatus READ engineInstallStatus NOTIFY engineInstallChanged)
 public:
@@ -47,11 +48,13 @@ public:
     QString proxyStatusSummary() const { return m_proxyStatusSummary; }
     QString proxyBadgeLabel() const;
     bool engineMissing() const;
+    bool engineStopped() const;
     bool engineInstalling() const { return m_installer.isInstalling(); }
     QString engineInstallStatus() const { return m_engineInstallStatus; }
 
     Q_INVOKABLE void initialize();
     Q_INVOKABLE void installLocalEngine();
+    Q_INVOKABLE void startLocalEngine();
     Q_INVOKABLE void switchToLocalNode();
     Q_INVOKABLE void switchToRemoteNode(const QString &url, const QString &secret);
     Q_INVOKABLE void setProxyConfig(const QString &mode, const QString &manualUrl);

@@ -19,6 +19,7 @@ public:
                           const QString &btTrackers = QString());
     void stopLocalDaemon();
     bool isRunning() const;
+    bool hasLocalBinary() const;
     QString binaryPath() const { return m_binaryPath; }
     QString statusMessage() const { return m_statusMessage; }
 

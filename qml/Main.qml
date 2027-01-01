@@ -321,10 +321,10 @@ ApplicationWindow {
             }
         }
 
-        // Missing Engine Auto-Install Banner
+        // Missing / Stopped Engine Banner
         Rectangle {
             Layout.fillWidth: true
-            visible: appController.engineMissing || appController.engineInstalling
+            visible: appController.engineMissing || appController.engineStopped || appController.engineInstalling
             implicitHeight: visible ? 44 : 0
             color: Qt.alpha(Theme.warning, Theme.darkMode ? 0.16 : 0.12)
 
@@ -346,7 +346,9 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: appController.engineInstalling
                           ? (appController.engineInstallStatus.length > 0 ? appController.engineInstallStatus : "正在自动适配并安装 aria2 引擎...")
-                          : "未检测到本机 aria2c 下载引擎（可一键自动安装，或点击顶部节点切换至远程 NAS）"
+                          : (appController.engineStopped
+                             ? "本机 aria2c 已安装但当前未运行（点击右侧按钮立即启动）"
+                             : "未检测到本机 aria2c 下载引擎（可一键自动安装，或点击顶部节点切换至远程 NAS）")
                     font.pixelSize: 12
                     font.weight: Font.Medium
                     color: Theme.textPrimary
@@ -365,7 +367,9 @@ ApplicationWindow {
                     }
 
                     contentItem: Label {
-                        text: appController.engineInstalling ? "安装中..." : "一键自动安装引擎"
+                        text: appController.engineInstalling
+                              ? "安装中..."
+                              : (appController.engineStopped ? "立即启动引擎" : "一键自动安装引擎")
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
                         color: Theme.textOnPrimary
@@ -373,7 +377,13 @@ ApplicationWindow {
                         verticalAlignment: Text.AlignVCenter
                     }
 
-                    onClicked: appController.installLocalEngine()
+                    onClicked: {
+                        if (appController.engineStopped) {
+                            appController.startLocalEngine()
+                        } else {
+                            appController.installLocalEngine()
+                        }
+                    }
                 }
             }
         }
