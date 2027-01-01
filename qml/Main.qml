@@ -607,6 +607,8 @@ ApplicationWindow {
                         uploadSpeed: model.uploadSpeed
                         connections: model.connections
                         progress: model.progress
+                        taskDir: model.dir
+                        primaryFilePath: model.primaryFilePath
                         isSelected: window.selectedGid === model.gid
                         onSelected: function(taskGid) {
                             window.selectTask(taskGid)
@@ -828,6 +830,8 @@ ApplicationWindow {
                         uploadSpeed: model.uploadSpeed
                         connections: model.connections
                         progress: model.progress
+                        taskDir: model.dir
+                        primaryFilePath: model.primaryFilePath
                         isSelected: window.selectedGid === model.gid
                         onSelected: function(taskGid) {
                             window.selectTask(taskGid)

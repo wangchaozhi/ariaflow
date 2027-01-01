@@ -88,6 +88,7 @@ public:
     Q_INVOKABLE void updateSelectedFiles(const QString &gid, const QVariantList &selectedIndices);
     Q_INVOKABLE void pauseAll();
     Q_INVOKABLE void unpauseAll();
+    Q_INVOKABLE void openTaskLocation(const QString &dir, const QString &filePath = QString());
     Q_INVOKABLE QString formatBytes(qint64 bytes) const;
     Q_INVOKABLE QString formatSpeed(qint64 bytesPerSec) const;
 

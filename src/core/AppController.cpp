@@ -2,7 +2,11 @@
 #include "SystemProxyHelper.h"
 #include "TorrentParser.h"
 
+#include <QDesktopServices>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QProcess>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
@@ -496,6 +500,35 @@ void AppController::unpauseAll() {
         syncMergedTasks();
     }
     m_rpc.unpauseAll();
+}
+
+void AppController::openTaskLocation(const QString &dir, const QString &filePath) {
+    QString resolvedFile = filePath.trimmed();
+    if (!resolvedFile.isEmpty() && !QFileInfo(resolvedFile).isAbsolute() && !dir.trimmed().isEmpty()) {
+        resolvedFile = QDir(dir.trimmed()).filePath(resolvedFile);
+    }
+
+    if (!resolvedFile.isEmpty() && QFileInfo::exists(resolvedFile)) {
+#ifdef Q_OS_MACOS
+        if (QProcess::startDetached(QStringLiteral("open"), {QStringLiteral("-R"), resolvedFile})) {
+            return;
+        }
+#elif defined(Q_OS_WIN)
+        if (QProcess::startDetached(QStringLiteral("explorer.exe"),
+                                    {QStringLiteral("/select,") + QDir::toNativeSeparators(resolvedFile)})) {
+            return;
+        }
+#endif
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(resolvedFile).absolutePath()));
+        return;
+    }
+
+    const QString targetDir = dir.trimmed().isEmpty() ? m_defaultDownloadDir : dir.trimmed();
+    if (QFileInfo::exists(targetDir)) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(targetDir));
+    } else {
+        emit toastMessage(QStringLiteral("目录不存在：") + targetDir);
+    }
 }
 
 QString AppController::downloadSpeedText() const {

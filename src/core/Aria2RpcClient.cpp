@@ -398,6 +398,7 @@ DownloadTask Aria2RpcClient::parseTask(const QJsonObject &obj) const {
     t.dir = obj.value(QStringLiteral("dir")).toString();
     t.bitfield = obj.value(QStringLiteral("bitfield")).toString();
     t.numPieces = obj.value(QStringLiteral("numPieces")).toString().toInt();
+    t.errorMessage = obj.value(QStringLiteral("errorMessage")).toString();
 
     const QJsonObject bt = obj.value(QStringLiteral("bittorrent")).toObject();
     if (!bt.isEmpty()) {

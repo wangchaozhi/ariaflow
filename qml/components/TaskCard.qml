@@ -16,6 +16,8 @@ Rectangle {
     property real uploadSpeed: 0
     property int connections: 0
     property real progress: 0
+    property string taskDir: ""
+    property string primaryFilePath: ""
     property bool isSelected: false
 
     signal selected(string gid)
@@ -97,6 +99,34 @@ Rectangle {
                     font.weight: Font.Medium
                     color: Theme.statusColor(root.status)
                 }
+            }
+
+            // Open folder button (for completed tasks)
+            Button {
+                visible: root.status === "complete" && (root.taskDir.length > 0 || root.primaryFilePath.length > 0)
+                implicitWidth: 30
+                implicitHeight: 30
+                padding: 0
+                ToolTip.visible: hovered
+                ToolTip.text: "在访达中显示文件"
+
+                background: Rectangle {
+                    radius: Theme.radiusControl
+                    color: parent.down
+                           ? Qt.alpha(Theme.success, 0.22)
+                           : (parent.hovered ? Qt.alpha(Theme.success, 0.14) : "transparent")
+                    border.width: 1
+                    border.color: parent.hovered ? Qt.alpha(Theme.success, 0.45) : Theme.border
+                }
+
+                contentItem: Label {
+                    text: "📁"
+                    font.pixelSize: 13
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+
+                onClicked: appController.openTaskLocation(root.taskDir, root.primaryFilePath)
             }
 
             // Pause / Resume toggle button (hidden when complete/removed)

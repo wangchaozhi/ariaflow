@@ -28,7 +28,9 @@ public:
         DirRole,
         UriRole,
         BitfieldRole,
-        NumPiecesRole
+        NumPiecesRole,
+        ErrorMessageRole,
+        PrimaryFilePathRole
     };
 
     explicit TaskListModel(QObject *parent = nullptr);

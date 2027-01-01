@@ -320,6 +320,27 @@ Rectangle {
                             color: Theme.statusColor(root.taskStatus)
                         }
                     }
+
+                    // Error reason callout (when status is error)
+                    Rectangle {
+                        Layout.fillWidth: true
+                        visible: root.hasTask && String(root.taskData.errorMessage || "").length > 0
+                        implicitHeight: errDetailLbl.implicitHeight + 12
+                        radius: 6
+                        color: Qt.alpha(Theme.error, 0.12)
+                        border.width: 1
+                        border.color: Qt.alpha(Theme.error, 0.35)
+
+                        Label {
+                            id: errDetailLbl
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            text: root.hasTask ? ("错误原因：" + String(root.taskData.errorMessage || "")) : ""
+                            font.pixelSize: 11
+                            color: Theme.error
+                            wrapMode: Text.WrapAnywhere
+                        }
+                    }
                 }
             }
 
@@ -694,6 +715,42 @@ Rectangle {
         Layout.fillWidth: true
         Layout.margins: 14
         spacing: 10
+
+        Button {
+            Layout.fillWidth: true
+            visible: root.taskStatus === "complete"
+            implicitHeight: 36
+
+            background: Rectangle {
+                radius: Theme.radiusControl
+                color: parent.hovered ? Theme.primaryHover : Theme.primary
+            }
+
+            contentItem: Label {
+                text: "在访达中显示"
+                font.pixelSize: 13
+                font.weight: Font.Medium
+                color: Theme.textOnPrimary
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+
+            onClicked: {
+                var firstFile = ""
+                if (root.taskFiles && root.taskFiles.length > 0) {
+                    for (var i = 0; i < root.taskFiles.length; ++i) {
+                        if (root.taskFiles[i].selected && root.taskFiles[i].path) {
+                            firstFile = String(root.taskFiles[i].path)
+                            break
+                        }
+                    }
+                    if (firstFile.length === 0 && root.taskFiles[0].path) {
+                        firstFile = String(root.taskFiles[0].path)
+                    }
+                }
+                appController.openTaskLocation(String(root.taskData.dir || ""), firstFile)
+            }
+        }
 
         Button {
             Layout.fillWidth: true

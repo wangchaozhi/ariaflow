@@ -34,6 +34,7 @@ struct DownloadTask {
     QString uri;
     QString bitfield;      // hex bitfield from aria2
     int numPieces = 0;
+    QString errorMessage;
     QList<TaskFile> files;
 
     double progress() const {

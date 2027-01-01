@@ -32,6 +32,15 @@ QVariant TaskListModel::data(const QModelIndex &index, int role) const {
     case UriRole: return t.uri;
     case BitfieldRole: return t.bitfield;
     case NumPiecesRole: return t.numPieces;
+    case ErrorMessageRole: return t.errorMessage;
+    case PrimaryFilePathRole: {
+        for (const TaskFile &f : t.files) {
+            if (f.selected && !f.path.isEmpty()) {
+                return f.path;
+            }
+        }
+        return t.files.isEmpty() ? QString() : t.files.first().path;
+    }
     default: return {};
     }
 }
@@ -51,7 +60,9 @@ QHash<int, QByteArray> TaskListModel::roleNames() const {
         {DirRole, "dir"},
         {UriRole, "uri"},
         {BitfieldRole, "bitfield"},
-        {NumPiecesRole, "numPieces"}
+        {NumPiecesRole, "numPieces"},
+        {ErrorMessageRole, "errorMessage"},
+        {PrimaryFilePathRole, "primaryFilePath"}
     };
 }
 
@@ -109,6 +120,7 @@ QVariantMap TaskListModel::taskByGid(const QString &gid) const {
                 {QStringLiteral("uri"), t.uri},
                 {QStringLiteral("bitfield"), t.bitfield},
                 {QStringLiteral("numPieces"), t.numPieces},
+                {QStringLiteral("errorMessage"), t.errorMessage},
                 {QStringLiteral("files"), fileList}
             };
         }
