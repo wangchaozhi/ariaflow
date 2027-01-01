@@ -92,6 +92,11 @@ set_target_properties(AriaFlow PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 
+if(NOT APPLE)
+    # Avoid colliding with the QML module directory "AriaFlow/" on Linux/Windows
+    set_target_properties(AriaFlow PROPERTIES OUTPUT_NAME "ariaflow")
+endif()
+
 target_include_directories(AriaFlow PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
