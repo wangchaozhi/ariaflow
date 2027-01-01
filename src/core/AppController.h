@@ -35,6 +35,9 @@ class AppController : public QObject {
     Q_PROPERTY(QString previewName READ previewName NOTIFY previewChanged)
     Q_PROPERTY(QVariantList previewFiles READ previewFiles NOTIFY previewChanged)
     Q_PROPERTY(QString previewError READ previewError NOTIFY previewChanged)
+    Q_PROPERTY(QString btEngine READ btEngine NOTIFY btEngineChanged)
+    Q_PROPERTY(QString btEngineLabel READ btEngineLabel NOTIFY btEngineChanged)
+    Q_PROPERTY(bool libtorrentAvailable READ libtorrentAvailable CONSTANT)
 public:
     explicit AppController(QObject *parent = nullptr);
 
@@ -60,8 +63,12 @@ public:
     QString previewName() const { return m_previewName; }
     QVariantList previewFiles() const { return m_previewFiles; }
     QString previewError() const { return m_previewError; }
+    QString btEngine() const { return m_btEngine; }
+    QString btEngineLabel() const;
+    bool libtorrentAvailable() const { return LibtorrentEngine::isAvailable(); }
 
     Q_INVOKABLE void initialize();
+    Q_INVOKABLE void setBtEngine(const QString &engine);
     Q_INVOKABLE void installLocalEngine();
     Q_INVOKABLE void startLocalEngine();
     Q_INVOKABLE void parseTorrentFile(const QUrl &fileUrl);
@@ -90,6 +97,7 @@ signals:
     void proxyChanged();
     void engineInstallChanged();
     void previewChanged();
+    void btEngineChanged();
     void toastMessage(const QString &message);
 
 private:
@@ -130,4 +138,5 @@ private:
     QString m_previewName;
     QVariantList m_previewFiles;
     QString m_previewError;
+    QString m_btEngine{QStringLiteral("libtorrent")};
 };

@@ -494,6 +494,56 @@ Dialog {
                 }
             }
 
+            // BT Engine Selector (shown for Magnet / Torrent tasks in local mode)
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                visible: (root.hasPreviewFiles || root.isMagnetUrl)
+                         && appController.activeNodeId === "local"
+                         && appController.libtorrentAvailable
+
+                Label {
+                    text: "BT 下载引擎"
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    color: Theme.textSecondary
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Repeater {
+                    model: [
+                        { key: "libtorrent", label: "libtorrent (uTP 推荐)" },
+                        { key: "aria2", label: "aria2" }
+                    ]
+                    delegate: Button {
+                        required property var modelData
+                        readonly property bool active: appController.btEngine === modelData.key
+                        implicitHeight: 28
+                        leftPadding: 10
+                        rightPadding: 10
+
+                        background: Rectangle {
+                            radius: Theme.radiusControl
+                            color: active ? Theme.primarySubtle : (parent.hovered ? Theme.surfaceHover : Theme.inputBg)
+                            border.width: active ? 1.5 : 1
+                            border.color: active ? Theme.primary : Theme.border
+                        }
+
+                        contentItem: Label {
+                            text: modelData.label
+                            font.pixelSize: 11
+                            font.weight: active ? Font.DemiBold : Font.Normal
+                            color: active ? Theme.primary : Theme.textPrimary
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+
+                        onClicked: appController.setBtEngine(modelData.key)
+                    }
+                }
+            }
+
             // Save directory
             ColumnLayout {
                 Layout.fillWidth: true

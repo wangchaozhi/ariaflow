@@ -189,6 +189,41 @@ ApplicationWindow {
 
                 Item { Layout.fillWidth: true }
 
+                // BT Engine Switcher Pill
+                Button {
+                    visible: appController.activeNodeId === "local" && appController.libtorrentAvailable
+                    implicitHeight: 34
+                    leftPadding: 10
+                    rightPadding: 10
+                    ToolTip.visible: hovered
+                    ToolTip.text: "点击切换本机 BT/磁力下载引擎（libtorrent uTP / aria2）"
+
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: parent.hovered ? Theme.surfaceHover : Theme.inputBg
+                        border.width: 1
+                        border.color: appController.btEngine === "libtorrent" ? Theme.protocolColor("BT") : Theme.border
+                    }
+
+                    contentItem: RowLayout {
+                        spacing: 6
+                        Rectangle {
+                            width: 7
+                            height: 7
+                            radius: 3.5
+                            color: appController.btEngine === "libtorrent" ? Theme.protocolColor("BT") : Theme.textSecondary
+                        }
+                        Label {
+                            text: appController.btEngineLabel
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: Theme.textPrimary
+                        }
+                    }
+
+                    onClicked: appController.setBtEngine(appController.btEngine === "libtorrent" ? "aria2" : "libtorrent")
+                }
+
                 // Proxy Settings Button
                 Button {
                     implicitHeight: 34

@@ -90,11 +90,17 @@ AppController::AppController(QObject *parent)
     QSettings settings;
     m_proxyMode = settings.value(QStringLiteral("network/proxyMode"), QStringLiteral("system")).toString();
     m_manualProxyUrl = settings.value(QStringLiteral("network/manualProxyUrl")).toString();
+    const QString savedBtEngine = settings.value(QStringLiteral("bt/engine"), QStringLiteral("libtorrent")).toString();
+    if (savedBtEngine == QStringLiteral("aria2") || !LibtorrentEngine::isAvailable()) {
+        m_btEngine = QStringLiteral("aria2");
+    } else {
+        m_btEngine = QStringLiteral("libtorrent");
+    }
 
     m_pollTimer.setInterval(1200);
     connect(&m_pollTimer, &QTimer::timeout, this, [this]() {
         m_rpc.refreshAll();
-        if (useLocalLibtorrent()) {
+        if (m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable()) {
             m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
             m_globalDownSpeed = m_aria2DownSpeed + m_ltDownSpeed;
             m_globalUpSpeed = m_aria2UpSpeed + m_ltUpSpeed;
@@ -104,13 +110,42 @@ AppController::AppController(QObject *parent)
     });
 }
 
+QString AppController::btEngineLabel() const {
+    return (m_btEngine == QStringLiteral("libtorrent") && LibtorrentEngine::isAvailable())
+        ? QStringLiteral("BT: libtorrent")
+        : QStringLiteral("BT: aria2");
+}
+
+void AppController::setBtEngine(const QString &engine) {
+    QString target = engine.trimmed().toLower();
+    if (target == QStringLiteral("libtorrent") && !LibtorrentEngine::isAvailable()) {
+        emit toastMessage(QStringLiteral("当前构建未内置 libtorrent，已保持使用 aria2"));
+        target = QStringLiteral("aria2");
+    } else if (target != QStringLiteral("aria2")) {
+        target = QStringLiteral("libtorrent");
+    }
+
+    if (m_btEngine == target) {
+        return;
+    }
+    m_btEngine = target;
+    QSettings settings;
+    settings.setValue(QStringLiteral("bt/engine"), m_btEngine);
+    emit btEngineChanged();
+    emit toastMessage(m_btEngine == QStringLiteral("libtorrent")
+                          ? QStringLiteral("BT 下载引擎已切换为 libtorrent (uTP)，新任务生效")
+                          : QStringLiteral("BT 下载引擎已切换为 aria2，新任务生效"));
+}
+
 bool AppController::useLocalLibtorrent() const {
-    return m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable();
+    return m_activeNodeId == QStringLiteral("local")
+        && LibtorrentEngine::isAvailable()
+        && m_btEngine == QStringLiteral("libtorrent");
 }
 
 void AppController::syncMergedTasks() {
     QList<DownloadTask> combined;
-    if (useLocalLibtorrent()) {
+    if (m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable()) {
         combined.append(m_libtorrentTasks);
     }
     combined.append(m_aria2Tasks);
