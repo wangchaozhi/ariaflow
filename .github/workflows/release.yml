@@ -427,7 +427,7 @@ jobs:
           cd ..
 
           python3 - <<'PY'
-          import os, re, subprocess
+          import os, re, subprocess, textwrap
 
           tag = os.environ["RELEASE_TAG"]
           repo = os.environ["GITHUB_REPOSITORY"]
@@ -471,32 +471,33 @@ jobs:
 
           compare = f"\n\n**Full Changelog**: https://github.com/{repo}/compare/{prev}...{tag}" if prev else ""
 
-          notes = f"""## AriaFlow {tag}
+          notes = textwrap.dedent(f"""\
+              ## AriaFlow {tag}
 
-### 中文说明
-开箱即用的跨平台轻量下载器发行版，**已完整打包全部运行库与下载引擎，无需额外安装依赖或手动下载 `aria2c`**：
-- **内置 `aria2c` 引擎（全平台）**：开箱即可使用 HTTP / HTTPS / FTP / BitTorrent / Magnet 多线程下载。
-- **内置 `libtorrent` 双引擎（macOS / Linux）**：原生支持 uTP / DHT / PEX 高速 BT 下载与代理热切换。
-- **零外部依赖**：已内置 Qt 6 运行时、QML 模块、SQLite / TLS 插件与 MSVC C++ 运行库（Windows 无需安装 `vc_redist`）。
+              ### 中文说明
+              开箱即用的跨平台轻量下载器发行版，**已完整打包全部运行库与下载引擎，无需额外安装依赖或手动下载 `aria2c`**：
+              - **内置 `aria2c` 引擎（全平台）**：开箱即可使用 HTTP / HTTPS / FTP / BitTorrent / Magnet 多线程下载。
+              - **内置 `libtorrent` 双引擎（macOS / Linux）**：原生支持 uTP / DHT / PEX 高速 BT 下载与代理热切换。
+              - **零外部依赖**：已内置 Qt 6 运行时、QML 模块、SQLite / TLS 插件与 MSVC C++ 运行库（Windows 无需安装 `vc_redist`）。
 
-#### 下载包说明
-- **macOS 14+ (Apple Silicon / arm64)**：`AriaFlow-{tag}-macos-arm64.dmg`（推荐，拖入「应用程序」即可）或 `.zip`。若首次打开提示“无法验证开发者”，在终端执行一次 `xattr -cr /Applications/AriaFlow.app` 后打开即可。
-- **Windows (x64 绿色便携版)**：`AriaFlow-{tag}-windows-x64.zip`，解压后直接双击 `AriaFlow.exe` 运行。
-- **Linux (x86_64 AppImage)**：`AriaFlow-{tag}-linux-x86_64.AppImage`，赋予执行权限（`chmod +x`）后直接运行。
+              #### 下载包说明
+              - **macOS 14+ (Apple Silicon / arm64)**：`AriaFlow-{tag}-macos-arm64.dmg`（推荐，拖入「应用程序」即可）或 `.zip`。若首次打开提示“无法验证开发者”，在终端执行一次 `xattr -cr /Applications/AriaFlow.app` 后打开即可。
+              - **Windows (x64 绿色便携版)**：`AriaFlow-{tag}-windows-x64.zip`，解压后直接双击 `AriaFlow.exe` 运行。
+              - **Linux (x86_64 AppImage)**：`AriaFlow-{tag}-linux-x86_64.AppImage`，赋予执行权限（`chmod +x`）后直接运行。
 
----
+              ---
 
-### English Release Notes
-Self-contained, open-and-use cross-platform download manager — **zero extra downloads or runtime installation required**:
-- **Bundled `aria2c` engine (all platforms)**: Ready immediately for multi-connection HTTP/HTTPS/FTP/BitTorrent/Magnet downloads.
-- **Bundled `libtorrent` dual engine (macOS / Linux)**: Native uTP / DHT / PEX BitTorrent engine with live proxy switching.
-- **Zero external dependencies**: Bundles Qt 6 runtime, QML modules, SQLite & TLS plugins, and MSVC CRT DLLs (no `vc_redist` needed on Windows).
+              ### English Release Notes
+              Self-contained, open-and-use cross-platform download manager — **zero extra downloads or runtime installation required**:
+              - **Bundled `aria2c` engine (all platforms)**: Ready immediately for multi-connection HTTP/HTTPS/FTP/BitTorrent/Magnet downloads.
+              - **Bundled `libtorrent` dual engine (macOS / Linux)**: Native uTP / DHT / PEX BitTorrent engine with live proxy switching.
+              - **Zero external dependencies**: Bundles Qt 6 runtime, QML modules, SQLite & TLS plugins, and MSVC CRT DLLs (no `vc_redist` needed on Windows).
 
-#### Packages
-- **macOS 14+ (Apple Silicon / arm64)**: `AriaFlow-{tag}-macos-arm64.dmg` (drag to `Applications`) or `.zip`. If Gatekeeper prompts on first launch for an ad-hoc signed build, run `xattr -cr /Applications/AriaFlow.app` once.
-- **Windows (x64 Portable)**: `AriaFlow-{tag}-windows-x64.zip` — extract and launch `AriaFlow.exe`.
-- **Linux (x86_64 AppImage)**: `AriaFlow-{tag}-linux-x86_64.AppImage` — `chmod +x` and run directly.{details}{compare}
-"""
+              #### Packages
+              - **macOS 14+ (Apple Silicon / arm64)**: `AriaFlow-{tag}-macos-arm64.dmg` (drag to `Applications`) or `.zip`. If Gatekeeper prompts on first launch for an ad-hoc signed build, run `xattr -cr /Applications/AriaFlow.app` once.
+              - **Windows (x64 Portable)**: `AriaFlow-{tag}-windows-x64.zip` — extract and launch `AriaFlow.exe`.
+              - **Linux (x86_64 AppImage)**: `AriaFlow-{tag}-linux-x86_64.AppImage` — `chmod +x` and run directly.
+          """).rstrip() + details + compare + "\n"
           with open("release_notes.md", "w", encoding="utf-8") as f:
               f.write(notes)
           PY

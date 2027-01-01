@@ -58,9 +58,9 @@ elseif(WIN32)
         @ONLY
     )
     set_source_files_properties("${ARIAFLOW_WIN_RC}" PROPERTIES
-        OBJECT_DEPENDS "${ARIAFLOW_WIN_ICON_PATH};${ARIAFLOW_WIN_MANIFEST_PATH}"
+        OBJECT_DEPENDS "${ARIAFLOW_WIN_ICON_PATH}"
     )
-    list(APPEND APP_PLATFORM_SOURCES "${ARIAFLOW_WIN_RC}")
+    list(APPEND APP_PLATFORM_SOURCES "${ARIAFLOW_WIN_RC}" "${ARIAFLOW_WIN_MANIFEST_PATH}")
 endif()
 
 qt_add_executable(AriaFlow

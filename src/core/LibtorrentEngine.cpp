@@ -27,6 +27,7 @@
 #include <libtorrent/torrent_handle.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
+#include <libtorrent/version.hpp>
 #include <libtorrent/write_resume_data.hpp>
 #include <chrono>
 #include <sstream>
@@ -684,7 +685,7 @@ void LibtorrentEngine::resumeTask(const QString &gid) {
         h.set_flags(lt::torrent_flags::auto_managed);
         h.resume();
         if (!m_impl->offlineTestMode) {
-            h.force_reannounce(0, -1, lt::torrent_handle::ignore_min_interval | lt::torrent_handle::high_priority);
+            h.force_reannounce(0, -1, lt::torrent_handle::ignore_min_interval);
             h.force_dht_announce();
         }
     }
@@ -761,7 +762,7 @@ void LibtorrentEngine::resumeAll() {
         h.set_flags(lt::torrent_flags::auto_managed);
         h.resume();
         if (!m_impl->offlineTestMode) {
-            h.force_reannounce(0, -1, lt::torrent_handle::ignore_min_interval | lt::torrent_handle::high_priority);
+            h.force_reannounce(0, -1, lt::torrent_handle::ignore_min_interval);
             h.force_dht_announce();
         }
     }
@@ -924,7 +925,11 @@ QList<DownloadTask> LibtorrentEngine::pollTasks(qint64 &outDownSpeed, qint64 &ou
 
             const auto progresses = h.file_progress(lt::torrent_handle::piece_granularity);
             const auto prios = h.get_file_priorities();
+#if LIBTORRENT_VERSION_NUM >= 20100
             const lt::file_storage &fs = ti->layout();
+#else
+            const lt::file_storage &fs = ti->files();
+#endif
             const int nFiles = fs.num_files();
             t.files.reserve(nFiles);
             for (int i = 0; i < nFiles; ++i) {
