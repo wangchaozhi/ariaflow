@@ -96,6 +96,36 @@ void Aria2RpcClient::setGlobalProxy(const QString &proxyUrl) {
     sendRequest(QStringLiteral("aria2.changeGlobalOption"), QJsonArray{options}, QStringLiteral("changeGlobalOption"));
 }
 
+void Aria2RpcClient::applyProxyToRunningTasks(const QString &proxyUrl) {
+    const QString cleaned = proxyUrl.trimmed();
+    QJsonObject options;
+    options.insert(QStringLiteral("all-proxy"), QString());
+    options.insert(QStringLiteral("http-proxy"), cleaned);
+    options.insert(QStringLiteral("https-proxy"), cleaned);
+
+    for (const DownloadTask &t : m_waitingTasks) {
+        if (!t.gid.isEmpty()) {
+            sendRequest(QStringLiteral("aria2.changeOption"), QJsonArray{t.gid, options}, QStringLiteral("changeTaskProxy"));
+        }
+    }
+
+    // Active aria2 tasks require pause -> changeOption -> unpause for proxy changes to take effect.
+    const QList<DownloadTask> activeCopy = m_activeTasks;
+    for (const DownloadTask &t : activeCopy) {
+        if (t.gid.isEmpty() || (!m_previewGid.isEmpty() && t.gid == m_previewGid)) {
+            continue;
+        }
+        const QString gid = t.gid;
+        sendRequest(QStringLiteral("aria2.forcePause"), QJsonArray{gid}, QStringLiteral("proxyReconnect"));
+        QTimer::singleShot(250, this, [this, gid, options]() {
+            sendRequest(QStringLiteral("aria2.changeOption"), QJsonArray{gid, options}, QStringLiteral("proxyReconnect"));
+            QTimer::singleShot(150, this, [this, gid]() {
+                sendRequest(QStringLiteral("aria2.unpause"), QJsonArray{gid}, QStringLiteral("changeTaskProxy"));
+            });
+        });
+    }
+}
+
 void Aria2RpcClient::setBtTrackers(const QString &trackers) {
     if (trackers.trimmed().isEmpty()) {
         return;
@@ -283,7 +313,7 @@ void Aria2RpcClient::sendRequest(const QString &method, const QJsonArray &params
         }
 
         const QJsonValue result = root.value(QStringLiteral("result"));
-        if (tag == QStringLiteral("previewCleanup")) {
+        if (tag == QStringLiteral("previewCleanup") || tag == QStringLiteral("proxyReconnect")) {
             return;
         }
         if (tag == QStringLiteral("previewAddUri")) {

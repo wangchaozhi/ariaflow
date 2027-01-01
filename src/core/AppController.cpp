@@ -366,6 +366,9 @@ void AppController::resolveAndApplyProxy(bool notifyUser) {
 
     if (m_rpcConnected) {
         m_rpc.setGlobalProxy(m_effectiveProxyUrl);
+        if (notifyUser) {
+            m_rpc.applyProxyToRunningTasks(m_effectiveProxyUrl);
+        }
     }
 
     emit proxyChanged();

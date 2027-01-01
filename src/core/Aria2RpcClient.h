@@ -29,6 +29,7 @@ public:
     void pauseAll();
     void unpauseAll();
     void setGlobalProxy(const QString &proxyUrl);
+    void applyProxyToRunningTasks(const QString &proxyUrl);
     void setBtTrackers(const QString &trackers);
     void selectFiles(const QString &gid, const QList<int> &fileIndices);
     void addTorrent(const QByteArray &torrentBytes, const QString &dir, const QList<int> &fileIndices);
