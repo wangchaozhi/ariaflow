@@ -244,8 +244,11 @@ void LibtorrentEngine::resumeTask(const QString &gid) {
     m_impl->pausedGids.remove(gid);
     lt::torrent_handle h = m_impl->findHandle(gid);
     if (h.is_valid()) {
+        h.unset_flags(lt::torrent_flags::paused);
         h.set_flags(lt::torrent_flags::auto_managed);
         h.resume();
+        h.force_reannounce(0, -1, lt::torrent_handle::ignore_min_interval | lt::torrent_handle::high_priority);
+        h.force_dht_announce();
     }
 #else
     Q_UNUSED(gid);
@@ -281,8 +284,11 @@ void LibtorrentEngine::resumeAll() {
     if (!m_impl->session) return;
     m_impl->pausedGids.clear();
     for (lt::torrent_handle &h : m_impl->session->get_torrents()) {
+        h.unset_flags(lt::torrent_flags::paused);
         h.set_flags(lt::torrent_flags::auto_managed);
         h.resume();
+        h.force_reannounce(0, -1, lt::torrent_handle::ignore_min_interval | lt::torrent_handle::high_priority);
+        h.force_dht_announce();
     }
 #endif
 }
