@@ -14,6 +14,118 @@ Rectangle {
     readonly property real taskProgress: hasTask ? Number(taskData.progress || 0) : 0
     readonly property string taskStatus: hasTask ? String(taskData.status || "") : ""
     readonly property string taskBitfield: hasTask ? String(taskData.bitfield || "") : ""
+    readonly property var taskFiles: (hasTask && taskData.files) ? taskData.files : []
+    readonly property bool canSelectFiles: hasTask && taskFiles.length > 1 && taskStatus !== "complete" && taskStatus !== "removed"
+
+    property string draftGid: ""
+    property var draftSelected: ({})
+    property bool draftDirty: false
+
+    function syncDraftFromTask(force) {
+        if (!hasTask) {
+            draftGid = ""
+            draftSelected = ({})
+            draftDirty = false
+            return
+        }
+        var currentGid = String(taskData.gid)
+        if (!force && draftDirty && draftGid === currentGid) {
+            return
+        }
+        draftGid = currentGid
+        var nextMap = {}
+        for (var i = 0; i < taskFiles.length; ++i) {
+            var f = taskFiles[i]
+            nextMap[String(f.index)] = !!f.selected
+        }
+        draftSelected = nextMap
+        draftDirty = false
+    }
+
+    function isFileSelected(fileIndex, fallbackSelected) {
+        var key = String(fileIndex)
+        if (draftSelected.hasOwnProperty(key)) {
+            return !!draftSelected[key]
+        }
+        return !!fallbackSelected
+    }
+
+    function setFileSelected(fileIndex, checked) {
+        var nextMap = Object.assign({}, draftSelected)
+        nextMap[String(fileIndex)] = !!checked
+        draftSelected = nextMap
+        draftDirty = true
+    }
+
+    function selectAllFiles() {
+        var nextMap = {}
+        for (var i = 0; i < taskFiles.length; ++i) {
+            nextMap[String(taskFiles[i].index)] = true
+        }
+        draftSelected = nextMap
+        draftDirty = true
+    }
+
+    function selectVideoFilesOnly() {
+        var exts = [".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".ts", ".m2ts", ".rmvb"]
+        var nextMap = {}
+        var matched = 0
+        for (var i = 0; i < taskFiles.length; ++i) {
+            var f = taskFiles[i]
+            var lower = String(f.name || "").toLowerCase()
+            var isVid = false
+            for (var j = 0; j < exts.length; ++j) {
+                if (lower.endsWith(exts[j])) {
+                    isVid = true
+                    break
+                }
+            }
+            nextMap[String(f.index)] = isVid
+            if (isVid) matched++
+        }
+        if (matched > 0) {
+            draftSelected = nextMap
+            draftDirty = true
+        }
+    }
+
+    function invertFileSelection() {
+        var nextMap = {}
+        for (var i = 0; i < taskFiles.length; ++i) {
+            var f = taskFiles[i]
+            nextMap[String(f.index)] = !isFileSelected(f.index, f.selected)
+        }
+        draftSelected = nextMap
+        draftDirty = true
+    }
+
+    function selectedFileSummary() {
+        var count = 0
+        var bytes = 0
+        for (var i = 0; i < taskFiles.length; ++i) {
+            var f = taskFiles[i]
+            if (isFileSelected(f.index, f.selected)) {
+                count++
+                bytes += Number(f.length || 0)
+            }
+        }
+        return { count: count, bytes: bytes }
+    }
+
+    function applyFileSelection() {
+        if (!hasTask) return
+        var indices = []
+        for (var i = 0; i < taskFiles.length; ++i) {
+            var f = taskFiles[i]
+            if (isFileSelected(f.index, f.selected)) {
+                indices.push(Number(f.index))
+            }
+        }
+        appController.updateSelectedFiles(String(taskData.gid), indices)
+        draftDirty = false
+    }
+
+    onTaskDataChanged: syncDraftFromTask(false)
 
     function pieceFilled(index) {
         if (!hasTask) return false
@@ -295,6 +407,170 @@ Rectangle {
                             opacity: filled ? 0.92 : 0.7
                         }
                     }
+                }
+            }
+
+            // BT / Multi-File Selective Download
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                visible: root.hasTask && root.taskFiles.length > 0
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Label {
+                        text: root.taskFiles.length > 1 ? "文件列表（可勾选下载）" : "任务文件"
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                        color: Theme.textSecondary
+                        Layout.fillWidth: true
+                    }
+
+                    Label {
+                        readonly property var info: root.selectedFileSummary()
+                        text: info.count + "/" + root.taskFiles.length + " · " + appController.formatBytes(info.bytes)
+                        font.pixelSize: 11
+                        color: Theme.textSecondary
+                    }
+                }
+
+                // Quick selection toolbar for multi-file BT tasks
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    visible: root.canSelectFiles
+
+                    Repeater {
+                        model: [
+                            { key: "all", label: "全选" },
+                            { key: "video", label: "仅选视频" },
+                            { key: "invert", label: "反选" }
+                        ]
+                        delegate: Button {
+                            required property var modelData
+                            implicitHeight: 24
+                            leftPadding: 8
+                            rightPadding: 8
+                            background: Rectangle {
+                                radius: 6
+                                color: parent.hovered ? Theme.surfaceHover : Theme.inputBg
+                                border.width: 1
+                                border.color: Theme.border
+                            }
+                            contentItem: Label {
+                                text: modelData.label
+                                font.pixelSize: 11
+                                color: Theme.textPrimary
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            onClicked: {
+                                if (modelData.key === "all") root.selectAllFiles()
+                                else if (modelData.key === "video") root.selectVideoFilesOnly()
+                                else root.invertFileSelection()
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: Math.min(220, filesCol.implicitHeight + 12)
+                    radius: Theme.radiusControl
+                    color: Theme.inputBg
+                    border.width: 1
+                    border.color: Theme.border
+                    clip: true
+
+                    Flickable {
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        contentWidth: width
+                        contentHeight: filesCol.implicitHeight
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        ColumnLayout {
+                            id: filesCol
+                            width: parent.width
+                            spacing: 4
+
+                            Repeater {
+                                model: root.taskFiles
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    readonly property bool checked: root.isFileSelected(modelData.index, modelData.selected)
+                                    Layout.fillWidth: true
+                                    implicitHeight: fileRow.implicitHeight + 10
+                                    radius: 6
+                                    color: checked ? Qt.alpha(Theme.primary, 0.08) : "transparent"
+
+                                    RowLayout {
+                                        id: fileRow
+                                        anchors.fill: parent
+                                        anchors.margins: 5
+                                        spacing: 8
+
+                                        CheckBox {
+                                            enabled: root.canSelectFiles
+                                            checked: parent.parent.checked
+                                            padding: 0
+                                            implicitWidth: 18
+                                            implicitHeight: 18
+                                            onToggled: root.setFileSelected(modelData.index, checked)
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 1
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: String(modelData.name || "")
+                                                font.pixelSize: 11
+                                                color: parent.parent.parent.checked ? Theme.textPrimary : Theme.textSecondary
+                                                elide: Text.ElideMiddle
+                                            }
+
+                                            Label {
+                                                text: appController.formatBytes(Number(modelData.length || 0))
+                                                      + " · " + Math.round(Number(modelData.progress || 0) * 100) + "%"
+                                                font.pixelSize: 10
+                                                color: Theme.textSecondary
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Button {
+                    Layout.fillWidth: true
+                    implicitHeight: 32
+                    visible: root.canSelectFiles && root.draftDirty
+
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: parent.hovered ? Theme.primaryHover : Theme.primary
+                    }
+
+                    contentItem: Label {
+                        text: "应用文件选择"
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        color: Theme.textOnPrimary
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    onClicked: root.applyFileSelection()
                 }
             }
 

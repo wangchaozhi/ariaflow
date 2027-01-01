@@ -83,6 +83,25 @@ void Aria2RpcClient::setBtTrackers(const QString &trackers) {
     sendRequest(QStringLiteral("aria2.changeGlobalOption"), QJsonArray{options}, QStringLiteral("updateTrackers"));
 }
 
+void Aria2RpcClient::selectFiles(const QString &gid, const QList<int> &fileIndices) {
+    if (gid.trimmed().isEmpty() || fileIndices.isEmpty()) {
+        return;
+    }
+    QStringList indexStrings;
+    indexStrings.reserve(fileIndices.size());
+    for (int idx : fileIndices) {
+        if (idx > 0) {
+            indexStrings.append(QString::number(idx));
+        }
+    }
+    if (indexStrings.isEmpty()) {
+        return;
+    }
+    QJsonObject options;
+    options.insert(QStringLiteral("select-file"), indexStrings.join(QLatin1Char(',')));
+    sendRequest(QStringLiteral("aria2.changeOption"), QJsonArray{gid, options}, QStringLiteral("selectFiles"));
+}
+
 void Aria2RpcClient::sendRequest(const QString &method, const QJsonArray &params, const QString &tag) {
     if (!m_endpoint.isValid() || m_endpoint.isEmpty()) {
         return;
@@ -188,6 +207,26 @@ DownloadTask Aria2RpcClient::parseTask(const QJsonObject &obj) const {
     }
 
     const QJsonArray files = obj.value(QStringLiteral("files")).toArray();
+    t.files.reserve(files.size());
+    for (const QJsonValue &fv : files) {
+        const QJsonObject fObj = fv.toObject();
+        TaskFile tf;
+        tf.index = fObj.value(QStringLiteral("index")).toString().toInt();
+        tf.path = fObj.value(QStringLiteral("path")).toString();
+        tf.length = fObj.value(QStringLiteral("length")).toString().toLongLong();
+        tf.completedLength = fObj.value(QStringLiteral("completedLength")).toString().toLongLong();
+        tf.selected = (fObj.value(QStringLiteral("selected")).toString() != QStringLiteral("false"));
+        if (!tf.path.isEmpty()) {
+            tf.name = QFileInfo(tf.path).fileName();
+            if (tf.name.isEmpty()) {
+                tf.name = tf.path;
+            }
+        } else {
+            tf.name = QStringLiteral("File #%1").arg(tf.index);
+        }
+        t.files.append(tf);
+    }
+
     if (!files.isEmpty()) {
         const QJsonObject firstFile = files.first().toObject();
         const QString path = firstFile.value(QStringLiteral("path")).toString();

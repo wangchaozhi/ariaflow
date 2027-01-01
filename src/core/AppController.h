@@ -64,6 +64,7 @@ public:
     Q_INVOKABLE void addUri(const QString &uri, const QString &dir, int split);
     Q_INVOKABLE void toggleTask(const QString &gid, const QString &status);
     Q_INVOKABLE void removeTask(const QString &gid, const QString &status);
+    Q_INVOKABLE void updateSelectedFiles(const QString &gid, const QVariantList &selectedIndices);
     Q_INVOKABLE void pauseAll();
     Q_INVOKABLE void unpauseAll();
     Q_INVOKABLE QString formatBytes(qint64 bytes) const;

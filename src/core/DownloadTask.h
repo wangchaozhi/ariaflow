@@ -1,7 +1,24 @@
 #pragma once
 
+#include <QList>
 #include <QString>
 #include <QtGlobal>
+
+struct TaskFile {
+    int index = 1;
+    QString name;
+    QString path;
+    qint64 length = 0;
+    qint64 completedLength = 0;
+    bool selected = true;
+
+    double progress() const {
+        if (length <= 0) {
+            return 0.0;
+        }
+        return qBound(0.0, static_cast<double>(completedLength) / static_cast<double>(length), 1.0);
+    }
+};
 
 struct DownloadTask {
     QString gid;
@@ -17,6 +34,7 @@ struct DownloadTask {
     QString uri;
     QString bitfield;      // hex bitfield from aria2
     int numPieces = 0;
+    QList<TaskFile> files;
 
     double progress() const {
         if (totalLength <= 0) {

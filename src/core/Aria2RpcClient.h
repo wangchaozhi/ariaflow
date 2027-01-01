@@ -28,6 +28,7 @@ public:
     void unpauseAll();
     void setGlobalProxy(const QString &proxyUrl);
     void setBtTrackers(const QString &trackers);
+    void selectFiles(const QString &gid, const QList<int> &fileIndices);
 
 signals:
     void connectionStateChanged(bool connected, const QString &message);

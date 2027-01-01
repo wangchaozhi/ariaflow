@@ -81,6 +81,19 @@ void TaskListModel::setSearchQuery(const QString &query) {
 QVariantMap TaskListModel::taskByGid(const QString &gid) const {
     for (const DownloadTask &t : m_allTasks) {
         if (t.gid == gid) {
+            QVariantList fileList;
+            fileList.reserve(t.files.size());
+            for (const TaskFile &f : t.files) {
+                fileList.append(QVariantMap{
+                    {QStringLiteral("index"), f.index},
+                    {QStringLiteral("name"), f.name},
+                    {QStringLiteral("path"), f.path},
+                    {QStringLiteral("length"), f.length},
+                    {QStringLiteral("completedLength"), f.completedLength},
+                    {QStringLiteral("progress"), f.progress()},
+                    {QStringLiteral("selected"), f.selected}
+                });
+            }
             return {
                 {QStringLiteral("gid"), t.gid},
                 {QStringLiteral("name"), t.name},
@@ -95,7 +108,8 @@ QVariantMap TaskListModel::taskByGid(const QString &gid) const {
                 {QStringLiteral("dir"), t.dir},
                 {QStringLiteral("uri"), t.uri},
                 {QStringLiteral("bitfield"), t.bitfield},
-                {QStringLiteral("numPieces"), t.numPieces}
+                {QStringLiteral("numPieces"), t.numPieces},
+                {QStringLiteral("files"), fileList}
             };
         }
     }

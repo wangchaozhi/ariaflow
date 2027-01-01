@@ -43,6 +43,8 @@ AppController::AppController(QObject *parent)
     connect(&m_rpc, &Aria2RpcClient::actionSucceeded, this, [this](const QString &tag) {
         if (tag == QStringLiteral("addUri")) {
             emit toastMessage(QStringLiteral("已提交下载任务到 aria2"));
+        } else if (tag == QStringLiteral("selectFiles")) {
+            emit toastMessage(QStringLiteral("已更新 BT 文件选择，立即生效"));
         }
     });
 
@@ -229,6 +231,22 @@ void AppController::toggleTask(const QString &gid, const QString &status) {
 void AppController::removeTask(const QString &gid, const QString &status) {
     const bool stopped = (status == QStringLiteral("complete") || status == QStringLiteral("error") || status == QStringLiteral("removed"));
     m_rpc.remove(gid, stopped);
+}
+
+void AppController::updateSelectedFiles(const QString &gid, const QVariantList &selectedIndices) {
+    QList<int> indices;
+    indices.reserve(selectedIndices.size());
+    for (const QVariant &v : selectedIndices) {
+        const int idx = v.toInt();
+        if (idx > 0) {
+            indices.append(idx);
+        }
+    }
+    if (indices.isEmpty()) {
+        emit toastMessage(QStringLiteral("请至少勾选一个要下载的文件"));
+        return;
+    }
+    m_rpc.selectFiles(gid, indices);
 }
 
 void AppController::pauseAll() {
