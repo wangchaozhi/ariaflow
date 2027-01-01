@@ -62,7 +62,7 @@ jobs:
   package-macos:
     name: Package macOS (arm64)
     needs: prepare
-    runs-on: macos-15
+    runs-on: macos-latest
     env:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       APP_VERSION: ${{ needs.prepare.outputs.version }}
@@ -223,10 +223,14 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:QT_PLUGIN_PATH = ""
+          $env:QML_IMPORT_PATH = ""
+          $env:QML2_IMPORT_PATH = ""
           $env:ARIAFLOW_SMOKE_TEST = "1"
           $env:ARIAFLOW_SMOKE_REQUIRE_ARIA2 = "1"
-          & .\dist\AriaFlow\bin\aria2c.exe --version | Select-Object -First 3
+          $aria2Out = & .\dist\AriaFlow\bin\aria2c.exe --version
           if ($LASTEXITCODE -ne 0) { throw "Bundled aria2c.exe failed with exit code $LASTEXITCODE" }
+          $aria2Out | Select-Object -First 3
           $proc = Start-Process `
             -FilePath (Resolve-Path ".\dist\AriaFlow\AriaFlow.exe").Path `
             -Wait -PassThru -NoNewWindow `
@@ -300,7 +304,6 @@ jobs:
           host: 'linux'
           target: 'desktop'
           arch: 'linux_gcc_64'
-          modules: 'qtwayland'
           cache: true
 
       - name: Configure, build and test Release
