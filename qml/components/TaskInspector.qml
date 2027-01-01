@@ -643,61 +643,114 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: 4
 
-                Label {
-                    text: "保存目录"
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                    color: Theme.textSecondary
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        text: "保存目录"
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                        color: Theme.textSecondary
+                        Layout.fillWidth: true
+                    }
+                    Button {
+                        visible: root.hasTask && String(root.taskData.dir || "").length > 0
+                        implicitHeight: 22
+                        leftPadding: 8
+                        rightPadding: 8
+                        background: Rectangle {
+                            radius: 5
+                            color: parent.hovered ? Theme.surfaceHover : Theme.inputBg
+                            border.width: 1
+                            border.color: Theme.border
+                        }
+                        contentItem: Label {
+                            text: "复制路径"
+                            font.pixelSize: 11
+                            color: Theme.textPrimary
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        onClicked: appController.copyToClipboard(String(root.taskData.dir || ""), "保存路径")
+                    }
                 }
 
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: dirLabel.implicitHeight + 16
+                    implicitHeight: dirEdit.implicitHeight + 16
                     radius: Theme.radiusControl
                     color: Theme.inputBg
                     border.width: 1
                     border.color: Theme.border
 
-                    Label {
-                        id: dirLabel
+                    TextEdit {
+                        id: dirEdit
                         anchors.fill: parent
                         anchors.margins: 8
+                        readOnly: true
+                        selectByMouse: true
                         text: root.hasTask ? String(root.taskData.dir || "-") : "-"
                         font.pixelSize: 12
                         color: Theme.textPrimary
-                        wrapMode: Text.WrapAnywhere
+                        wrapMode: TextEdit.WrapAnywhere
                     }
                 }
             }
 
-            // Source URI
+            // Source URI / Magnet Link
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 4
 
-                Label {
-                    text: "源地址 (URI)"
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                    color: Theme.textSecondary
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label {
+                        text: "源地址 / 磁力链 (URI)"
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                        color: Theme.textSecondary
+                        Layout.fillWidth: true
+                    }
+                    Button {
+                        visible: root.hasTask && String(root.taskData.uri || "").length > 0
+                        implicitHeight: 22
+                        leftPadding: 8
+                        rightPadding: 8
+                        background: Rectangle {
+                            radius: 5
+                            color: parent.hovered ? Theme.surfaceHover : Theme.inputBg
+                            border.width: 1
+                            border.color: Theme.border
+                        }
+                        contentItem: Label {
+                            text: "复制链接"
+                            font.pixelSize: 11
+                            color: Theme.primary
+                            font.weight: Font.Medium
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        onClicked: appController.copyToClipboard(String(root.taskData.uri || ""), "磁力/下载链接")
+                    }
                 }
 
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: uriLabel.implicitHeight + 16
+                    implicitHeight: uriEdit.implicitHeight + 16
                     radius: Theme.radiusControl
                     color: Theme.inputBg
                     border.width: 1
                     border.color: Theme.border
 
-                    Label {
-                        id: uriLabel
+                    TextEdit {
+                        id: uriEdit
                         anchors.fill: parent
                         anchors.margins: 8
+                        readOnly: true
+                        selectByMouse: true
                         text: root.hasTask ? String(root.taskData.uri || "无直链 / BT 元数据") : "-"
                         font.pixelSize: 12
                         color: Theme.textPrimary
-                        wrapMode: Text.WrapAnywhere
+                        wrapMode: TextEdit.WrapAnywhere
                     }
                 }
             }

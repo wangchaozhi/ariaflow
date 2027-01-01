@@ -91,6 +91,7 @@ public:
     Q_INVOKABLE void pauseAll();
     Q_INVOKABLE void unpauseAll();
     Q_INVOKABLE void openTaskLocation(const QString &dir, const QString &filePath = QString());
+    Q_INVOKABLE void copyToClipboard(const QString &text, const QString &label = QStringLiteral("链接"));
     Q_INVOKABLE QString formatBytes(qint64 bytes) const;
     Q_INVOKABLE QString formatSpeed(qint64 bytesPerSec) const;
 

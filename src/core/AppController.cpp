@@ -2,10 +2,12 @@
 #include "SystemProxyHelper.h"
 #include "TorrentParser.h"
 
+#include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QProcess>
 #include <QSettings>
 #include <QStandardPaths>
@@ -594,6 +596,17 @@ void AppController::openTaskLocation(const QString &dir, const QString &filePath
         QDesktopServices::openUrl(QUrl::fromLocalFile(targetDir));
     } else {
         emit toastMessage(QStringLiteral("目录不存在：") + targetDir);
+    }
+}
+
+void AppController::copyToClipboard(const QString &text, const QString &label) {
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
+        return;
+    }
+    if (QClipboard *cb = QGuiApplication::clipboard()) {
+        cb->setText(trimmed);
+        emit toastMessage(QStringLiteral("已复制%1到剪贴板").arg(label));
     }
 }
 

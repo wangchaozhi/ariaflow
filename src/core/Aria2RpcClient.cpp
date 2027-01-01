@@ -439,7 +439,14 @@ DownloadTask Aria2RpcClient::parseTask(const QJsonObject &obj) const {
         const QJsonArray uris = firstFile.value(QStringLiteral("uris")).toArray();
         if (!uris.isEmpty()) {
             t.uri = uris.first().toObject().value(QStringLiteral("uri")).toString();
-            if (t.protocol.isEmpty()) {
+            if (t.uri.isEmpty()) {
+        const QString infoHash = obj.value(QStringLiteral("infoHash")).toString();
+        if (!infoHash.isEmpty()) {
+            t.uri = QStringLiteral("magnet:?xt=urn:btih:") + infoHash;
+        }
+    }
+
+    if (t.protocol.isEmpty()) {
                 if (t.uri.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
                     t.protocol = QStringLiteral("HTTPS");
                 } else if (t.uri.startsWith(QStringLiteral("ftp://"), Qt::CaseInsensitive)) {
@@ -451,6 +458,13 @@ DownloadTask Aria2RpcClient::parseTask(const QJsonObject &obj) const {
             if (t.name.isEmpty()) {
                 t.name = QUrl(t.uri).fileName();
             }
+        }
+    }
+
+    if (t.uri.isEmpty()) {
+        const QString infoHash = obj.value(QStringLiteral("infoHash")).toString();
+        if (!infoHash.isEmpty()) {
+            t.uri = QStringLiteral("magnet:?xt=urn:btih:") + infoHash;
         }
     }
 
