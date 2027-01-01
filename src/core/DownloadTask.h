@@ -12,6 +12,8 @@ struct TaskFile {
     qint64 completedLength = 0;
     bool selected = true;
 
+    bool operator==(const TaskFile &) const = default;
+
     double progress() const {
         if (length <= 0) {
             return 0.0;
@@ -32,10 +34,12 @@ struct DownloadTask {
     int connections = 0;
     QString dir;
     QString uri;
-    QString bitfield;      // hex bitfield from aria2
+    QString bitfield;      // hex bitfield from aria2 or sampled libtorrent piece map
     int numPieces = 0;
     QString errorMessage;
     QList<TaskFile> files;
+
+    bool operator==(const DownloadTask &) const = default;
 
     double progress() const {
         if (totalLength <= 0) {

@@ -1,19 +1,27 @@
 #include "BtTrackerManager.h"
 
-#include <QNetworkProxyFactory>
+#include <QDateTime>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSet>
 #include <QSettings>
 #include <QUrl>
 
+namespace {
+constexpr int kMaxTrackers = 50;
+constexpr qint64 kRefreshIntervalSecs = 24LL * 3600;
+} // namespace
+
 BtTrackerManager::BtTrackerManager(QObject *parent)
     : QObject(parent) {
-    QNetworkProxyFactory::setUseSystemConfiguration(true);
     m_sources = {
         QStringLiteral("https://cf.trackerslist.com/best.txt"),
         QStringLiteral("https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt")
     };
+}
+
+void BtTrackerManager::setNetworkProxy(const QNetworkProxy &proxy) {
+    m_nam.setProxy(proxy);
 }
 
 QString BtTrackerManager::defaultTrackers() {
@@ -41,14 +49,21 @@ QString BtTrackerManager::parseTrackersText(const QString &rawText) {
     QSet<QString> seen;
     const QStringList lines = rawText.split(QLatin1Char('\n'));
     for (const QString &rawLine : lines) {
+        if (result.size() >= kMaxTrackers) {
+            break;
+        }
         const QString line = rawLine.trimmed();
-        if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) {
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')) || line.contains(QLatin1Char(','))) {
             continue;
         }
-        if (!(line.startsWith(QStringLiteral("udp://"), Qt::CaseInsensitive) ||
-              line.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive) ||
-              line.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive) ||
-              line.startsWith(QStringLiteral("wss://"), Qt::CaseInsensitive))) {
+        const QUrl url(line, QUrl::StrictMode);
+        if (!url.isValid() || url.host().isEmpty()) {
+            continue;
+        }
+        const QString scheme = url.scheme().toLower();
+        if (scheme != QStringLiteral("udp") &&
+            scheme != QStringLiteral("http") &&
+            scheme != QStringLiteral("https")) {
             continue;
         }
         if (!seen.contains(line)) {
@@ -65,12 +80,26 @@ QString BtTrackerManager::cachedOrDefaultTrackers() const {
     return cached.isEmpty() ? defaultTrackers() : cached;
 }
 
-void BtTrackerManager::fetchLatestTrackers() {
+void BtTrackerManager::fetchLatestTrackers(bool force) {
+    if (m_fetching) {
+        return;
+    }
+    if (!force) {
+        QSettings settings;
+        const QString cached = settings.value(QStringLiteral("bt/trackers")).toString().trimmed();
+        const qint64 lastFetch = settings.value(QStringLiteral("bt/trackersUpdatedAt"), 0).toLongLong();
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        if (!cached.isEmpty() && lastFetch > 0 && (now - lastFetch) < kRefreshIntervalSecs) {
+            return;
+        }
+    }
+    m_fetching = true;
     tryFetchFromIndex(0);
 }
 
 void BtTrackerManager::tryFetchFromIndex(int index) {
     if (index >= m_sources.size()) {
+        m_fetching = false;
         return;
     }
     QNetworkRequest req{QUrl(m_sources.at(index))};
@@ -89,9 +118,14 @@ void BtTrackerManager::tryFetchFromIndex(int index) {
             tryFetchFromIndex(index + 1);
             return;
         }
+        m_fetching = false;
         QSettings settings;
+        const QString previous = settings.value(QStringLiteral("bt/trackers")).toString().trimmed();
         settings.setValue(QStringLiteral("bt/trackers"), parsed);
-        const int count = parsed.split(QLatin1Char(','), Qt::SkipEmptyParts).size();
-        emit trackersUpdated(parsed, count);
+        settings.setValue(QStringLiteral("bt/trackersUpdatedAt"), QDateTime::currentSecsSinceEpoch());
+        if (parsed != previous) {
+            const int count = parsed.split(QLatin1Char(','), Qt::SkipEmptyParts).size();
+            emit trackersUpdated(parsed, count);
+        }
     });
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -13,8 +14,9 @@ public:
     static QString defaultTrackers();
     static QString parseTrackersText(const QString &rawText);
 
+    void setNetworkProxy(const QNetworkProxy &proxy);
     QString cachedOrDefaultTrackers() const;
-    void fetchLatestTrackers();
+    void fetchLatestTrackers(bool force = false);
 
 signals:
     void trackersUpdated(const QString &trackers, int count);
@@ -24,4 +26,5 @@ private:
 
     QNetworkAccessManager m_nam;
     QStringList m_sources;
+    bool m_fetching = false;
 };

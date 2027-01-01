@@ -1,3 +1,4 @@
+#include <QAbstractItemModelTester>
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -9,10 +10,11 @@ class TestTaskModel : public QObject {
 
 private slots:
     void testDownloadTaskProgressEdgeCases();
-    void testModelCounts();
+    void testModelCountsAndNoSpuriousEmits();
     void testModelFiltering();
     void testModelSearchQuery();
     void testTaskByGid();
+    void testIncrementalUpdatesWithModelTester();
 
 private:
     static QList<DownloadTask> makeSampleTasks() {
@@ -61,6 +63,7 @@ private:
         t5.name = QStringLiteral("Broken-File.zip");
         t5.protocol = QStringLiteral("FTP");
         t5.status = QStringLiteral("error");
+        t5.errorMessage = QStringLiteral("404 Not Found");
         t5.totalLength = 0;
         t5.completedLength = 0;
 
@@ -106,37 +109,58 @@ void TestTaskModel::testDownloadTaskProgressEdgeCases() {
     QCOMPARE(clampedLow.progress(), 0.0);
 }
 
-void TestTaskModel::testModelCounts() {
+void TestTaskModel::testModelCountsAndNoSpuriousEmits() {
     TaskListModel model;
     QSignalSpy countsSpy(&model, &TaskListModel::countsChanged);
+    QSignalSpy dataSpy(&model, &TaskListModel::dataChanged);
 
     QCOMPARE(model.totalCount(), 0);
     QCOMPARE(model.activeCount(), 0);
     QCOMPARE(model.pausedCount(), 0);
     QCOMPARE(model.completedCount(), 0);
     QCOMPARE(model.btCount(), 0);
+    QCOMPARE(model.errorCount(), 0);
+    QCOMPARE(model.downloadingCount(), 0);
 
-    model.setAllTasks(makeSampleTasks());
+    const QList<DownloadTask> sample = makeSampleTasks();
+    model.setAllTasks(sample);
 
     QCOMPARE(countsSpy.count(), 1);
     QCOMPARE(model.totalCount(), 5);
-    QCOMPARE(model.activeCount(), 2);     // active + waiting
+    QCOMPARE(model.activeCount(), 2);      // active + waiting
     QCOMPARE(model.pausedCount(), 1);
     QCOMPARE(model.completedCount(), 1);
     QCOMPARE(model.btCount(), 2);
+    QCOMPARE(model.errorCount(), 1);
+    QCOMPARE(model.downloadingCount(), 4); // active + waiting + paused + error
+
+    // Setting identical tasks again must emit zero countsChanged and zero dataChanged
+    model.setAllTasks(sample);
+    QCOMPARE(countsSpy.count(), 1);
+    QCOMPARE(dataSpy.count(), 0);
+
+    // Updating only progress/speed of 1 task must NOT emit countsChanged and only touch row 0
+    QList<DownloadTask> updated = sample;
+    updated[0].completedLength = 2000;
+    model.setAllTasks(updated);
+    QCOMPARE(countsSpy.count(), 1);
+    QCOMPARE(dataSpy.count(), 1);
+    QCOMPARE(dataSpy.at(0).at(0).toModelIndex().row(), 0);
 }
 
 void TestTaskModel::testModelFiltering() {
     TaskListModel model;
     model.setAllTasks(makeSampleTasks());
 
-    // Default filter is "all"
     QCOMPARE(model.rowCount(), 5);
 
     model.setFilter(QStringLiteral("active"));
     QCOMPARE(model.rowCount(), 2);
     QCOMPARE(model.data(model.index(0, 0), TaskListModel::GidRole).toString(), QStringLiteral("gid-001"));
     QCOMPARE(model.data(model.index(1, 0), TaskListModel::GidRole).toString(), QStringLiteral("gid-002"));
+
+    model.setFilter(QStringLiteral("downloading"));
+    QCOMPARE(model.rowCount(), 4);
 
     model.setFilter(QStringLiteral("paused"));
     QCOMPARE(model.rowCount(), 1);
@@ -145,6 +169,10 @@ void TestTaskModel::testModelFiltering() {
     model.setFilter(QStringLiteral("completed"));
     QCOMPARE(model.rowCount(), 1);
     QCOMPARE(model.data(model.index(0, 0), TaskListModel::GidRole).toString(), QStringLiteral("gid-004"));
+
+    model.setFilter(QStringLiteral("error"));
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.data(model.index(0, 0), TaskListModel::GidRole).toString(), QStringLiteral("gid-005"));
 
     model.setFilter(QStringLiteral("bt"));
     QCOMPARE(model.rowCount(), 2);
@@ -159,26 +187,26 @@ void TestTaskModel::testModelSearchQuery() {
     TaskListModel model;
     model.setAllTasks(makeSampleTasks());
 
-    // Case-insensitive match on name
     model.setSearchQuery(QStringLiteral("  uBuNtU  "));
     QCOMPARE(model.rowCount(), 1);
     QCOMPARE(model.data(model.index(0, 0), TaskListModel::GidRole).toString(), QStringLiteral("gid-001"));
 
-    // Case-insensitive match on protocol
+    // Match via URI as well
+    model.setSearchQuery(QStringLiteral("releases.ubuntu.com"));
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.data(model.index(0, 0), TaskListModel::GidRole).toString(), QStringLiteral("gid-001"));
+
     model.setSearchQuery(QStringLiteral("bt"));
     QCOMPARE(model.rowCount(), 2);
 
-    // Combined filter and search query
     model.setFilter(QStringLiteral("completed"));
     model.setSearchQuery(QStringLiteral("blender"));
     QCOMPARE(model.rowCount(), 1);
     QCOMPARE(model.data(model.index(0, 0), TaskListModel::GidRole).toString(), QStringLiteral("gid-004"));
 
-    // Non-matching query
     model.setSearchQuery(QStringLiteral("nonexistent-package"));
     QCOMPARE(model.rowCount(), 0);
 
-    // Reset search and filter
     model.setSearchQuery(QString());
     model.setFilter(QStringLiteral("all"));
     QCOMPARE(model.rowCount(), 5);
@@ -188,7 +216,6 @@ void TestTaskModel::testTaskByGid() {
     TaskListModel model;
     model.setAllTasks(makeSampleTasks());
 
-    // Ensure lookup succeeds even when task is filtered out of visible rows
     model.setFilter(QStringLiteral("paused"));
 
     const QVariantMap found = model.taskByGid(QStringLiteral("gid-001"));
@@ -209,6 +236,34 @@ void TestTaskModel::testTaskByGid() {
 
     const QVariantMap missing = model.taskByGid(QStringLiteral("gid-does-not-exist"));
     QVERIFY(missing.isEmpty());
+}
+
+void TestTaskModel::testIncrementalUpdatesWithModelTester() {
+    TaskListModel model;
+    QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    QSignalSpy resetSpy(&model, &TaskListModel::modelReset);
+    QSignalSpy insertSpy(&model, &TaskListModel::rowsInserted);
+    QSignalSpy removeSpy(&model, &TaskListModel::rowsRemoved);
+    QSignalSpy moveSpy(&model, &TaskListModel::rowsMoved);
+
+    QList<DownloadTask> tasks = makeSampleTasks();
+    model.setAllTasks(tasks);
+    QCOMPARE(resetSpy.count(), 0);
+    QVERIFY(insertSpy.count() > 0);
+
+    // Reorder: move last item to first
+    tasks.move(4, 0);
+    model.setAllTasks(tasks);
+    QCOMPARE(resetSpy.count(), 0);
+    QVERIFY(moveSpy.count() > 0);
+    QCOMPARE(model.data(model.index(0, 0), Qt::DisplayRole).toString(), QStringLiteral("Broken-File.zip"));
+
+    // Remove middle item
+    tasks.removeAt(2);
+    model.setAllTasks(tasks);
+    QCOMPARE(resetSpy.count(), 0);
+    QVERIFY(removeSpy.count() > 0);
+    QCOMPARE(model.rowCount(), 4);
 }
 
 QTEST_GUILESS_MAIN(TestTaskModel)

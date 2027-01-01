@@ -5,14 +5,44 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
-#include <QNetworkProxyFactory>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
 
+#ifndef ARIAFLOW_VERSION
+#define ARIAFLOW_VERSION "0.1.0"
+#endif
+
+namespace {
+
+QString base32ToHex(const QString &base32) {
+    static const QString kAlphabet = QStringLiteral("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567");
+    QByteArray out;
+    out.reserve(20);
+    int buffer = 0;
+    int bitsLeft = 0;
+    for (const QChar ch : base32.toUpper()) {
+        const int val = kAlphabet.indexOf(ch);
+        if (val < 0) {
+            return {};
+        }
+        buffer = (buffer << 5) | val;
+        bitsLeft += 5;
+        if (bitsLeft >= 8) {
+            bitsLeft -= 8;
+            out.append(static_cast<char>((buffer >> bitsLeft) & 0xFF));
+        }
+    }
+    if (out.size() != 20) {
+        return {};
+    }
+    return QString::fromLatin1(out.toHex()).toUpper();
+}
+
+} // namespace
+
 Aria2RpcClient::Aria2RpcClient(QObject *parent)
     : QObject(parent) {
-    QNetworkProxyFactory::setUseSystemConfiguration(true);
     m_nam.setProxy(QNetworkProxy::NoProxy);
     m_previewTimer.setInterval(800);
     connect(&m_previewTimer, &QTimer::timeout, this, [this]() {
@@ -26,24 +56,150 @@ Aria2RpcClient::Aria2RpcClient(QObject *parent)
             emit magnetMetadataFailed(QStringLiteral("解析磁力元数据超时（48 秒），请确认该资源有活跃做种者"));
             return;
         }
-        sendRequest(QStringLiteral("aria2.tellStatus"), QJsonArray{m_previewGid}, QStringLiteral("previewStatus"));
+        sendRequest(QStringLiteral("aria2.tellStatus"),
+                    QJsonArray{m_previewGid},
+                    QStringLiteral("previewStatus"),
+                    m_previewSessionId);
     });
 }
 
+void Aria2RpcClient::setExternalNetworkProxy(const QNetworkProxy &proxy) {
+    m_cacheNam.setProxy(proxy);
+}
+
 void Aria2RpcClient::setEndpoint(const QUrl &url, const QString &secret) {
+    cancelMagnetResolve();
+    ++m_endpointGeneration;
     m_endpoint = url;
     m_secret = secret;
+    m_connected = false;
+    m_refreshInFlight = false;
     m_activeTasks.clear();
     m_waitingTasks.clear();
     m_stoppedTasks.clear();
+    emit connectionStateChanged(false, QStringLiteral("正在连接 RPC..."));
     emitMergedTasks();
 }
 
+QJsonObject Aria2RpcClient::buildMulticallEntry(const QString &method, const QJsonArray &params) const {
+    QJsonArray fullParams;
+    if (!m_secret.isEmpty()) {
+        fullParams.append(QStringLiteral("token:") + m_secret);
+    }
+    for (const QJsonValue &v : params) {
+        fullParams.append(v);
+    }
+    return QJsonObject{
+        {QStringLiteral("methodName"), method},
+        {QStringLiteral("params"), fullParams}
+    };
+}
+
 void Aria2RpcClient::refreshAll() {
-    sendRequest(QStringLiteral("aria2.getGlobalStat"), {}, QStringLiteral("globalStat"));
-    sendRequest(QStringLiteral("aria2.tellActive"), {}, QStringLiteral("active"));
-    sendRequest(QStringLiteral("aria2.tellWaiting"), QJsonArray{0, 100}, QStringLiteral("waiting"));
-    sendRequest(QStringLiteral("aria2.tellStopped"), QJsonArray{0, 100}, QStringLiteral("stopped"));
+    if (m_refreshInFlight || !m_endpoint.isValid() || m_endpoint.isEmpty()) {
+        return;
+    }
+    m_refreshInFlight = true;
+
+    QJsonArray calls;
+    calls.append(buildMulticallEntry(QStringLiteral("aria2.getGlobalStat"), {}));
+    calls.append(buildMulticallEntry(QStringLiteral("aria2.tellActive"), {}));
+    calls.append(buildMulticallEntry(QStringLiteral("aria2.tellWaiting"), QJsonArray{0, 100}));
+    calls.append(buildMulticallEntry(QStringLiteral("aria2.tellStopped"), QJsonArray{0, 100}));
+
+    // system.multicall does NOT take a top-level token; each sub-call includes its own token.
+    const quint64 gen = m_endpointGeneration;
+    QJsonObject payload;
+    payload.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
+    payload.insert(QStringLiteral("id"), QString::number(m_reqCounter++));
+    payload.insert(QStringLiteral("method"), QStringLiteral("system.multicall"));
+    payload.insert(QStringLiteral("params"), QJsonArray{calls});
+
+    QNetworkRequest req(m_endpoint);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    req.setTransferTimeout(4000);
+
+    QNetworkReply *reply = m_nam.post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, gen]() {
+        reply->deleteLater();
+        if (gen != m_endpointGeneration) {
+            return;
+        }
+        m_refreshInFlight = false;
+
+        const QByteArray rawBody = reply->readAll();
+        const QJsonDocument doc = QJsonDocument::fromJson(rawBody);
+        const QJsonObject root = doc.isObject() ? doc.object() : QJsonObject{};
+
+        if (root.contains(QStringLiteral("error"))) {
+            const QString msg = root.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString();
+            if (msg.contains(QStringLiteral("Unauthorized"), Qt::CaseInsensitive)) {
+                m_connected = false;
+                emit connectionStateChanged(false, QStringLiteral("RPC 密钥认证失败（Unauthorized）"));
+            } else {
+                emit rpcError(msg);
+            }
+            return;
+        }
+
+        if (reply->error() != QNetworkReply::NoError || !root.contains(QStringLiteral("result"))) {
+            const bool wasConnected = m_connected;
+            m_connected = false;
+            emit connectionStateChanged(false, reply->errorString().isEmpty() ? QStringLiteral("无效 RPC 响应") : reply->errorString());
+            Q_UNUSED(wasConnected);
+            return;
+        }
+
+        const QJsonArray results = root.value(QStringLiteral("result")).toArray();
+        if (results.size() < 4) {
+            return;
+        }
+
+        // Check if sub-calls returned Unauthorized
+        if (results.at(0).isObject() && results.at(0).toObject().contains(QStringLiteral("code"))) {
+            const QString subMsg = results.at(0).toObject().value(QStringLiteral("message")).toString();
+            if (subMsg.contains(QStringLiteral("Unauthorized"), Qt::CaseInsensitive)) {
+                m_connected = false;
+                emit connectionStateChanged(false, QStringLiteral("RPC 密钥认证失败（Unauthorized）"));
+                return;
+            }
+        }
+
+        if (!m_connected) {
+            m_connected = true;
+            emit connectionStateChanged(true, QStringLiteral("Connected"));
+        }
+
+        // 0: getGlobalStat -> wrapped in 1-element array by system.multicall
+        if (results.at(0).isArray() && !results.at(0).toArray().isEmpty()) {
+            const QJsonObject obj = results.at(0).toArray().first().toObject();
+            emit globalStatUpdated(
+                obj.value(QStringLiteral("downloadSpeed")).toString().toLongLong(),
+                obj.value(QStringLiteral("uploadSpeed")).toString().toLongLong(),
+                obj.value(QStringLiteral("numActive")).toString().toInt(),
+                obj.value(QStringLiteral("numWaiting")).toString().toInt(),
+                obj.value(QStringLiteral("numStopped")).toString().toInt()
+            );
+        }
+
+        auto parseListResult = [](const QJsonValue &entry) {
+            QList<DownloadTask> parsed;
+            if (!entry.isArray() || entry.toArray().isEmpty()) {
+                return parsed;
+            }
+            const QJsonArray arr = entry.toArray().first().toArray();
+            parsed.reserve(arr.size());
+            for (const QJsonValue &v : arr) {
+                parsed.append(parseTaskJson(v.toObject()));
+            }
+            return parsed;
+        };
+
+        m_activeTasks = parseListResult(results.at(1));
+        m_waitingTasks = parseListResult(results.at(2));
+        m_stoppedTasks = parseListResult(results.at(3));
+        emitMergedTasks();
+    });
 }
 
 void Aria2RpcClient::addUri(const QString &uri, const QString &dir, int split) {
@@ -73,10 +229,21 @@ void Aria2RpcClient::unpause(const QString &gid) {
 }
 
 void Aria2RpcClient::remove(const QString &gid, bool isStopped) {
-    const QString method = isStopped
-        ? QStringLiteral("aria2.removeDownloadResult")
-        : QStringLiteral("aria2.forceRemove");
-    sendRequest(method, QJsonArray{gid}, QStringLiteral("remove"));
+    if (isStopped) {
+        sendRequest(QStringLiteral("aria2.removeDownloadResult"), QJsonArray{gid}, QStringLiteral("remove"));
+        return;
+    }
+    sendRequest(QStringLiteral("aria2.forceRemove"),
+                QJsonArray{gid},
+                QStringLiteral("remove"),
+                0,
+                [this, gid](bool ok, const QJsonValue &, const QString &) {
+                    if (ok) {
+                        sendRequest(QStringLiteral("aria2.removeDownloadResult"),
+                                    QJsonArray{gid},
+                                    QStringLiteral("removeResultCleanup"));
+                    }
+                });
 }
 
 void Aria2RpcClient::pauseAll() {
@@ -87,42 +254,65 @@ void Aria2RpcClient::unpauseAll() {
     sendRequest(QStringLiteral("aria2.unpauseAll"), {}, QStringLiteral("unpauseAll"));
 }
 
-void Aria2RpcClient::setGlobalProxy(const QString &proxyUrl) {
+void Aria2RpcClient::shutdown() {
+    if (!m_connected || !m_endpoint.isValid() || m_endpoint.isEmpty()) {
+        return;
+    }
+    sendRequest(QStringLiteral("aria2.shutdown"), {}, QStringLiteral("shutdown"));
+}
+
+void Aria2RpcClient::setGlobalProxy(const QString &proxyUrl, const QString &noProxy) {
     QJsonObject options;
     const QString cleaned = proxyUrl.trimmed();
     options.insert(QStringLiteral("all-proxy"), QString());
     options.insert(QStringLiteral("http-proxy"), cleaned);
     options.insert(QStringLiteral("https-proxy"), cleaned);
+    options.insert(QStringLiteral("ftp-proxy"), cleaned);
+    options.insert(QStringLiteral("no-proxy"), noProxy.trimmed());
     sendRequest(QStringLiteral("aria2.changeGlobalOption"), QJsonArray{options}, QStringLiteral("changeGlobalOption"));
 }
 
-void Aria2RpcClient::applyProxyToRunningTasks(const QString &proxyUrl) {
+void Aria2RpcClient::applyProxyToRunningTasks(const QString &proxyUrl, const QString &noProxy) {
     const QString cleaned = proxyUrl.trimmed();
     QJsonObject options;
     options.insert(QStringLiteral("all-proxy"), QString());
     options.insert(QStringLiteral("http-proxy"), cleaned);
     options.insert(QStringLiteral("https-proxy"), cleaned);
+    options.insert(QStringLiteral("ftp-proxy"), cleaned);
+    options.insert(QStringLiteral("no-proxy"), noProxy.trimmed());
 
     for (const DownloadTask &t : m_waitingTasks) {
-        if (!t.gid.isEmpty()) {
+        if (!t.gid.isEmpty() && t.protocol != QStringLiteral("BT")) {
             sendRequest(QStringLiteral("aria2.changeOption"), QJsonArray{t.gid, options}, QStringLiteral("changeTaskProxy"));
         }
     }
 
-    // Active aria2 tasks require pause -> changeOption -> unpause for proxy changes to take effect.
+    // Active HTTP/FTP aria2 tasks require sequential pause -> changeOption -> unpause.
     const QList<DownloadTask> activeCopy = m_activeTasks;
     for (const DownloadTask &t : activeCopy) {
-        if (t.gid.isEmpty() || (!m_previewGid.isEmpty() && t.gid == m_previewGid)) {
+        if (t.gid.isEmpty() || t.protocol == QStringLiteral("BT") ||
+            (!m_previewGid.isEmpty() && t.gid == m_previewGid)) {
             continue;
         }
         const QString gid = t.gid;
-        sendRequest(QStringLiteral("aria2.forcePause"), QJsonArray{gid}, QStringLiteral("proxyReconnect"));
-        QTimer::singleShot(250, this, [this, gid, options]() {
-            sendRequest(QStringLiteral("aria2.changeOption"), QJsonArray{gid, options}, QStringLiteral("proxyReconnect"));
-            QTimer::singleShot(150, this, [this, gid]() {
-                sendRequest(QStringLiteral("aria2.unpause"), QJsonArray{gid}, QStringLiteral("changeTaskProxy"));
-            });
-        });
+        sendRequest(QStringLiteral("aria2.forcePause"),
+                    QJsonArray{gid},
+                    QStringLiteral("proxyReconnect"),
+                    0,
+                    [this, gid, options](bool pausedOk, const QJsonValue &, const QString &) {
+                        if (!pausedOk) {
+                            return;
+                        }
+                        sendRequest(QStringLiteral("aria2.changeOption"),
+                                    QJsonArray{gid, options},
+                                    QStringLiteral("proxyReconnect"),
+                                    0,
+                                    [this, gid](bool, const QJsonValue &, const QString &) {
+                                        sendRequest(QStringLiteral("aria2.unpause"),
+                                                    QJsonArray{gid},
+                                                    QStringLiteral("changeTaskProxy"));
+                                    });
+                    });
     }
 }
 
@@ -182,12 +372,25 @@ void Aria2RpcClient::addTorrent(const QByteArray &torrentBytes, const QString &d
 }
 
 QString Aria2RpcClient::extractMagnetInfoHash(const QString &magnetUri) {
-    static const QRegularExpression re(QStringLiteral("xt=urn:btih:([0-9a-fA-F]{40})"), QRegularExpression::CaseInsensitiveOption);
-    const QRegularExpressionMatch m = re.match(magnetUri);
-    return m.hasMatch() ? m.captured(1).toUpper() : QString();
+    static const QRegularExpression reHex(
+        QStringLiteral("xt=urn:btih:([0-9a-fA-F]{40})(?![0-9a-fA-F])"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch mHex = reHex.match(magnetUri);
+    if (mHex.hasMatch()) {
+        return mHex.captured(1).toUpper();
+    }
+
+    static const QRegularExpression reB32(
+        QStringLiteral("xt=urn:btih:([A-Za-z2-7]{32})(?![A-Za-z2-7])"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch mB32 = reB32.match(magnetUri);
+    if (mB32.hasMatch()) {
+        return base32ToHex(mB32.captured(1));
+    }
+    return {};
 }
 
-void Aria2RpcClient::resolveMagnetMetadata(const QString &magnetUri, const QString &metaDir) {
+void Aria2RpcClient::resolveMagnetMetadata(const QString &magnetUri, const QString &metaDir, bool allowAria2Fallback) {
     cancelMagnetResolve();
     const QString trimmed = magnetUri.trimmed();
     if (trimmed.isEmpty()) {
@@ -196,42 +399,43 @@ void Aria2RpcClient::resolveMagnetMetadata(const QString &magnetUri, const QStri
     ++m_previewSessionId;
     const QString infoHash = extractMagnetInfoHash(trimmed);
     if (!infoHash.isEmpty()) {
-        tryFetchTorrentCache(infoHash, trimmed, metaDir, 0);
-    } else {
+        tryFetchTorrentCache(infoHash, trimmed, metaDir, allowAria2Fallback);
+    } else if (allowAria2Fallback && m_connected) {
         startAria2MagnetResolve(trimmed, metaDir);
+    } else {
+        emit magnetMetadataFailed(QStringLiteral("无法从磁力链解析 BTIH，且本机 aria2 未连接"));
     }
 }
 
-void Aria2RpcClient::tryFetchTorrentCache(const QString &infoHashUpper, const QString &magnetUri, const QString &metaDir, int sourceIndex) {
-    const QStringList templates = {
-        QStringLiteral("https://itorrents.org/torrent/%1.torrent"),
-        QStringLiteral("http://itorrents.net/torrent/%1.torrent")
-    };
-    if (sourceIndex >= templates.size()) {
-        startAria2MagnetResolve(magnetUri, metaDir);
-        return;
-    }
-
+void Aria2RpcClient::tryFetchTorrentCache(const QString &infoHashUpper,
+                                          const QString &magnetUri,
+                                          const QString &metaDir,
+                                          bool allowAria2Fallback) {
     const quint64 session = m_previewSessionId;
-    QNetworkRequest req{QUrl(templates.at(sourceIndex).arg(infoHashUpper))};
+    QNetworkRequest req{QUrl(QStringLiteral("https://itorrents.org/torrent/%1.torrent").arg(infoHashUpper))};
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AriaFlow/0.1"));
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("AriaFlow/") + QStringLiteral(ARIAFLOW_VERSION));
     req.setTransferTimeout(6000);
 
     QNetworkReply *reply = m_cacheNam.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, session, infoHashUpper, magnetUri, metaDir, sourceIndex]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, session, infoHashUpper, magnetUri, metaDir, allowAria2Fallback]() {
         reply->deleteLater();
         if (session != m_previewSessionId) {
-            return; // cancelled
+            return;
         }
         if (reply->error() == QNetworkReply::NoError) {
             const QByteArray bytes = reply->readAll();
-            if (TorrentParser::parseBytes(bytes).valid) {
+            const ParsedTorrent parsed = TorrentParser::parseBytes(bytes);
+            if (parsed.valid && parsed.infoHashV1.compare(infoHashUpper, Qt::CaseInsensitive) == 0) {
                 emit magnetMetadataReady(bytes);
                 return;
             }
         }
-        tryFetchTorrentCache(infoHashUpper, magnetUri, metaDir, sourceIndex + 1);
+        if (allowAria2Fallback && m_connected) {
+            startAria2MagnetResolve(magnetUri, metaDir);
+        } else {
+            emit magnetMetadataFailed(QStringLiteral("未命中种子缓存且未连接本机 aria2，可直接点击“直接下载全部”"));
+        }
     });
 }
 
@@ -248,7 +452,7 @@ void Aria2RpcClient::startAria2MagnetResolve(const QString &magnetUri, const QSt
     QJsonArray params;
     params.append(QJsonArray{magnetUri});
     params.append(options);
-    sendRequest(QStringLiteral("aria2.addUri"), params, QStringLiteral("previewAddUri"));
+    sendRequest(QStringLiteral("aria2.addUri"), params, QStringLiteral("previewAddUri"), m_previewSessionId);
 }
 
 void Aria2RpcClient::cancelMagnetResolve() {
@@ -262,8 +466,15 @@ void Aria2RpcClient::cancelMagnetResolve() {
     }
 }
 
-void Aria2RpcClient::sendRequest(const QString &method, const QJsonArray &params, const QString &tag) {
+void Aria2RpcClient::sendRequest(const QString &method,
+                                 const QJsonArray &params,
+                                 const QString &tag,
+                                 quint64 expectedPreviewSession,
+                                 ReplyCallback callback) {
     if (!m_endpoint.isValid() || m_endpoint.isEmpty()) {
+        if (callback) {
+            callback(false, QJsonValue(), QStringLiteral("Invalid endpoint"));
+        }
         return;
     }
 
@@ -285,39 +496,79 @@ void Aria2RpcClient::sendRequest(const QString &method, const QJsonArray &params
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     req.setTransferTimeout(4000);
 
+    const quint64 gen = m_endpointGeneration;
     QNetworkReply *reply = m_nam.post(req, QJsonDocument(payload).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, tag]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, tag, gen, expectedPreviewSession, callback = std::move(callback)]() {
         reply->deleteLater();
+        if (gen != m_endpointGeneration) {
+            return;
+        }
+
+        const QByteArray rawBody = reply->readAll();
+        const QJsonDocument doc = QJsonDocument::fromJson(rawBody);
+        const QJsonObject root = doc.isObject() ? doc.object() : QJsonObject{};
+
+        // Always inspect JSON-RPC error payload before checking HTTP status (aria2 returns HTTP 400 on RPC errors).
+        if (root.contains(QStringLiteral("error"))) {
+            const QString msg = root.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString();
+            if (callback) {
+                callback(false, QJsonValue(), msg);
+            }
+            if (msg.contains(QStringLiteral("Unauthorized"), Qt::CaseInsensitive)) {
+                m_connected = false;
+                emit connectionStateChanged(false, QStringLiteral("RPC 密钥认证失败（Unauthorized）"));
+            } else if (tag != QStringLiteral("previewCleanup") &&
+                       tag != QStringLiteral("removeResultCleanup") &&
+                       tag != QStringLiteral("proxyReconnect") &&
+                       tag != QStringLiteral("shutdown")) {
+                emit rpcError(msg);
+            }
+            return;
+        }
 
         if (reply->error() != QNetworkReply::NoError) {
-            if (m_connected) {
+            if (callback) {
+                callback(false, QJsonValue(), reply->errorString());
+            }
+            if (tag == QStringLiteral("previewAddUri") && expectedPreviewSession == m_previewSessionId) {
+                emit magnetMetadataFailed(QStringLiteral("提交磁力解析失败：") + reply->errorString());
+            } else if (m_connected && tag != QStringLiteral("shutdown")) {
                 m_connected = false;
-                emit connectionStateChanged(false, reply->errorString());
-            } else if (tag == QStringLiteral("globalStat")) {
                 emit connectionStateChanged(false, reply->errorString());
             }
             return;
         }
 
-        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
-        const QJsonObject root = doc.object();
-        if (root.contains(QStringLiteral("error"))) {
-            const QString msg = root.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString();
-            emit rpcError(msg);
-            return;
-        }
-
-        if (!m_connected) {
+        if (!m_connected && tag != QStringLiteral("shutdown")) {
             m_connected = true;
             emit connectionStateChanged(true, QStringLiteral("Connected"));
         }
 
         const QJsonValue result = root.value(QStringLiteral("result"));
-        if (tag == QStringLiteral("previewCleanup") || tag == QStringLiteral("proxyReconnect")) {
+        if (callback) {
+            callback(true, result, QString());
+        }
+
+        if (tag == QStringLiteral("previewCleanup") ||
+            tag == QStringLiteral("removeResultCleanup") ||
+            tag == QStringLiteral("proxyReconnect") ||
+            tag == QStringLiteral("shutdown") ||
+            tag == QStringLiteral("changeGlobalOption") ||
+            tag == QStringLiteral("updateTrackers")) {
             return;
         }
+
         if (tag == QStringLiteral("previewAddUri")) {
-            m_previewGid = result.toString();
+            const QString gid = result.toString();
+            if (expectedPreviewSession != m_previewSessionId) {
+                // Preview was cancelled while addUri was in-flight: clean up leaked aria2 task immediately.
+                if (!gid.isEmpty()) {
+                    sendRequest(QStringLiteral("aria2.forceRemove"), QJsonArray{gid}, QStringLiteral("previewCleanup"));
+                    sendRequest(QStringLiteral("aria2.removeDownloadResult"), QJsonArray{gid}, QStringLiteral("previewCleanup"));
+                }
+                return;
+            }
+            m_previewGid = gid;
             if (!m_previewGid.isEmpty()) {
                 m_previewTimer.start();
             } else {
@@ -325,7 +576,11 @@ void Aria2RpcClient::sendRequest(const QString &method, const QJsonArray &params
             }
             return;
         }
+
         if (tag == QStringLiteral("previewStatus")) {
+            if (expectedPreviewSession != m_previewSessionId) {
+                return;
+            }
             const QJsonObject obj = result.toObject();
             const QString st = obj.value(QStringLiteral("status")).toString();
             if (st == QStringLiteral("complete")) {
@@ -355,38 +610,13 @@ void Aria2RpcClient::sendRequest(const QString &method, const QJsonArray &params
             }
             return;
         }
-        if (tag == QStringLiteral("globalStat")) {
-            const QJsonObject obj = result.toObject();
-            emit globalStatUpdated(
-                obj.value(QStringLiteral("downloadSpeed")).toString().toLongLong(),
-                obj.value(QStringLiteral("uploadSpeed")).toString().toLongLong(),
-                obj.value(QStringLiteral("numActive")).toString().toInt(),
-                obj.value(QStringLiteral("numWaiting")).toString().toInt(),
-                obj.value(QStringLiteral("numStopped")).toString().toInt()
-            );
-        } else if (tag == QStringLiteral("active") || tag == QStringLiteral("waiting") || tag == QStringLiteral("stopped")) {
-            QList<DownloadTask> parsed;
-            const QJsonArray arr = result.toArray();
-            parsed.reserve(arr.size());
-            for (const QJsonValue &v : arr) {
-                parsed.append(parseTask(v.toObject()));
-            }
-            if (tag == QStringLiteral("active")) {
-                m_activeTasks = parsed;
-            } else if (tag == QStringLiteral("waiting")) {
-                m_waitingTasks = parsed;
-            } else {
-                m_stoppedTasks = parsed;
-            }
-            emitMergedTasks();
-        } else {
-            emit actionSucceeded(tag);
-            refreshAll();
-        }
+
+        emit actionSucceeded(tag);
+        refreshAll();
     });
 }
 
-DownloadTask Aria2RpcClient::parseTask(const QJsonObject &obj) const {
+DownloadTask Aria2RpcClient::parseTaskJson(const QJsonObject &obj) {
     DownloadTask t;
     t.gid = obj.value(QStringLiteral("gid")).toString();
     t.status = obj.value(QStringLiteral("status")).toString();
@@ -400,8 +630,9 @@ DownloadTask Aria2RpcClient::parseTask(const QJsonObject &obj) const {
     t.numPieces = obj.value(QStringLiteral("numPieces")).toString().toInt();
     t.errorMessage = obj.value(QStringLiteral("errorMessage")).toString();
 
+    const QString infoHash = obj.value(QStringLiteral("infoHash")).toString();
     const QJsonObject bt = obj.value(QStringLiteral("bittorrent")).toObject();
-    if (!bt.isEmpty()) {
+    if (!bt.isEmpty() || !infoHash.isEmpty()) {
         t.protocol = QStringLiteral("BT");
         const QString btName = bt.value(QStringLiteral("info")).toObject().value(QStringLiteral("name")).toString();
         if (!btName.isEmpty()) {
@@ -439,14 +670,7 @@ DownloadTask Aria2RpcClient::parseTask(const QJsonObject &obj) const {
         const QJsonArray uris = firstFile.value(QStringLiteral("uris")).toArray();
         if (!uris.isEmpty()) {
             t.uri = uris.first().toObject().value(QStringLiteral("uri")).toString();
-            if (t.uri.isEmpty()) {
-        const QString infoHash = obj.value(QStringLiteral("infoHash")).toString();
-        if (!infoHash.isEmpty()) {
-            t.uri = QStringLiteral("magnet:?xt=urn:btih:") + infoHash;
-        }
-    }
-
-    if (t.protocol.isEmpty()) {
+            if (t.protocol.isEmpty()) {
                 if (t.uri.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
                     t.protocol = QStringLiteral("HTTPS");
                 } else if (t.uri.startsWith(QStringLiteral("ftp://"), Qt::CaseInsensitive)) {
@@ -456,16 +680,13 @@ DownloadTask Aria2RpcClient::parseTask(const QJsonObject &obj) const {
                 }
             }
             if (t.name.isEmpty()) {
-                t.name = QUrl(t.uri).fileName();
+                t.name = QUrl(t.uri).fileName(QUrl::FullyDecoded);
             }
         }
     }
 
-    if (t.uri.isEmpty()) {
-        const QString infoHash = obj.value(QStringLiteral("infoHash")).toString();
-        if (!infoHash.isEmpty()) {
-            t.uri = QStringLiteral("magnet:?xt=urn:btih:") + infoHash;
-        }
+    if (t.uri.isEmpty() && !infoHash.isEmpty()) {
+        t.uri = QStringLiteral("magnet:?xt=urn:btih:") + infoHash;
     }
 
     if (t.protocol.isEmpty()) {

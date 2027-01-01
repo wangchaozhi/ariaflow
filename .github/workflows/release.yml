@@ -1,0 +1,511 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, e.g. v0.1.0 (defaults to v0.1.0-build.<run_number>)'
+        required: false
+        default: ''
+      publish:
+        description: 'Publish GitHub Release (leave false for dry-run packaging verification)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Resolve Version & Tag
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - name: Resolve tag and semantic version
+        id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "${REF_TYPE}" = "tag" ]; then
+            TAG="${REF_NAME}"
+            SHOULD_PUBLISH="true"
+          elif [ -n "${INPUT_TAG}" ]; then
+            TAG="${INPUT_TAG}"
+            SHOULD_PUBLISH="${INPUT_PUBLISH}"
+          else
+            TAG="v0.1.0-build.${RUN_NUMBER}"
+            SHOULD_PUBLISH="${INPUT_PUBLISH}"
+          fi
+
+          if [[ "${TAG}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            VER="${BASH_REMATCH[1]}"
+          else
+            VER="0.1.0"
+          fi
+
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "publish=${SHOULD_PUBLISH}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved tag=${TAG}, version=${VER}, publish=${SHOULD_PUBLISH}"
+
+  package-macos:
+    name: Package macOS (arm64)
+    needs: prepare
+    runs-on: macos-15
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build and runtime dependencies
+        run: brew install ninja aria2 libtorrent-rasterbar
+
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.9.*'
+          host: 'mac'
+          target: 'desktop'
+          arch: 'clang_64'
+          cache: true
+
+      - name: Configure, build and test Release
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+            -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR};$(brew --prefix libtorrent-rasterbar);$(brew --prefix)" \
+            -DARIAFLOW_VERSION="${APP_VERSION}" \
+            -DARIAFLOW_REQUIRE_LIBTORRENT=ON \
+            -DARIAFLOW_BUILD_TESTS=ON
+          cmake --build build --parallel
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+
+      - name: Deploy Qt frameworks and QML modules
+        run: macdeployqt build/AriaFlow.app -qmldir=qml
+
+      - name: Bundle aria2c, relocate all dylibs, verify and sign
+        run: |
+          python3 scripts/macos_bundle_fixup.py \
+            build/AriaFlow.app \
+            "$(brew --prefix aria2)/bin/aria2c"
+
+      - name: Smoke-test packaged macOS app bundle
+        env:
+          ARIAFLOW_SMOKE_TEST: "1"
+          ARIAFLOW_SMOKE_REQUIRE_ARIA2: "1"
+        run: |
+          test -f build/AriaFlow.app/Contents/Resources/cacert.pem
+          build/AriaFlow.app/Contents/Resources/bin/aria2c --version | head -n 3
+          build/AriaFlow.app/Contents/MacOS/AriaFlow
+
+      - name: Package DMG and ZIP
+        run: |
+          mkdir -p dmg_stage release_out
+          ditto build/AriaFlow.app dmg_stage/AriaFlow.app
+          ln -s /Applications dmg_stage/Applications
+          hdiutil create \
+            -volname "AriaFlow" \
+            -srcfolder dmg_stage \
+            -ov -format UDZO \
+            "release_out/AriaFlow-${RELEASE_TAG}-macos-arm64.dmg"
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/AriaFlow.app \
+            "release_out/AriaFlow-${RELEASE_TAG}-macos-arm64.zip"
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ariaflow-macos-arm64
+          path: release_out/*
+
+  package-windows:
+    name: Package Windows (x64)
+    needs: prepare
+    runs-on: windows-2022
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Ninja
+        run: choco install ninja -y
+
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.9.*'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+          cache: true
+
+      - name: Configure, build and test Release
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+            "-DARIAFLOW_VERSION=$env:APP_VERSION" `
+            -DARIAFLOW_BUILD_TESTS=ON
+          cmake --build build --parallel
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          ctest --test-dir build --output-on-failure
+
+      - name: Stage application, deploy Qt and bundle MSVC CRT DLLs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $distDir = "dist/AriaFlow"
+          New-Item -ItemType Directory -Force -Path "$distDir/bin" | Out-Null
+          Copy-Item build/ariaflow.exe "$distDir/AriaFlow.exe" -Force
+
+          windeployqt --release --qmldir qml --no-translations --no-opengl-sw --no-compiler-runtime "$distDir/AriaFlow.exe"
+
+          # Bundle MSVC CRT DLLs directly so users never have to install vc_redist
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crtDir = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $crtDir) { throw "MSVC CRT redist directory not found under $vs" }
+          Copy-Item "$($crtDir.FullName)\*.dll" $distDir -Force
+
+          # Verify essential runtime files are deployed
+          $required = @(
+            "$distDir/vcruntime140.dll",
+            "$distDir/vcruntime140_1.dll",
+            "$distDir/msvcp140.dll",
+            "$distDir/sqldrivers/qsqlite.dll",
+            "$distDir/tls/qschannelbackend.dll"
+          )
+          foreach ($f in $required) {
+            if (-not (Test-Path $f)) { throw "Missing required runtime file: $f" }
+          }
+
+      - name: Bundle SHA256-verified aria2c.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $expectedSha = "67d015301eef0b612191212d564c5bb0a14b5b9c4796b76454276a4d28d9b288"
+          Invoke-WebRequest `
+            -Uri "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip" `
+            -OutFile aria2.zip
+          $actualSha = (Get-FileHash aria2.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha -ne $expectedSha) {
+            throw "SHA256 mismatch for aria2.zip: expected $expectedSha, got $actualSha"
+          }
+          Expand-Archive -Force aria2.zip aria2_tmp
+          $aria2Bin = Get-ChildItem -Path aria2_tmp -Filter aria2c.exe -Recurse | Select-Object -First 1
+          if (-not $aria2Bin) { throw "aria2c.exe not found in archive" }
+          Copy-Item -Path $aria2Bin.FullName -Destination dist/AriaFlow/bin/aria2c.exe -Force
+          Remove-Item -Recurse -Force aria2.zip, aria2_tmp
+
+      - name: Smoke-test packaged Windows portable directory with stripped PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:ARIAFLOW_SMOKE_TEST = "1"
+          $env:ARIAFLOW_SMOKE_REQUIRE_ARIA2 = "1"
+          & .\dist\AriaFlow\bin\aria2c.exe --version | Select-Object -First 3
+          if ($LASTEXITCODE -ne 0) { throw "Bundled aria2c.exe failed with exit code $LASTEXITCODE" }
+          & .\dist\AriaFlow\AriaFlow.exe
+          if ($LASTEXITCODE -ne 0) { throw "Packaged AriaFlow.exe smoke test failed with exit code $LASTEXITCODE" }
+
+      - name: Package ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release_out | Out-Null
+          Compress-Archive `
+            -Path dist/AriaFlow `
+            -DestinationPath "release_out/AriaFlow-$env:RELEASE_TAG-windows-x64.zip" `
+            -Force
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ariaflow-windows-x64
+          path: release_out/*
+
+  package-linux:
+    name: Package Linux (x86_64 AppImage)
+    needs: prepare
+    runs-on: ubuntu-22.04
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build, XCB/Wayland and runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            ninja-build \
+            desktop-file-utils \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-0 \
+            libxcb-cursor0 \
+            libxcb-icccm4 \
+            libxcb-image0 \
+            libxcb-keysyms1 \
+            libxcb-randr0 \
+            libxcb-render-util0 \
+            libxcb-shape0 \
+            libxcb-sync1 \
+            libxcb-xfixes0 \
+            libxcb-xinerama0 \
+            libxcb-xinput0 \
+            libxcb-xkb1 \
+            libfuse2 \
+            patchelf \
+            wget \
+            xvfb \
+            ca-certificates \
+            aria2 \
+            libtorrent-rasterbar-dev
+
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.9.*'
+          host: 'linux'
+          target: 'desktop'
+          arch: 'linux_gcc_64'
+          modules: 'qtwayland'
+          cache: true
+
+      - name: Configure, build and test Release
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR}" \
+            -DARIAFLOW_VERSION="${APP_VERSION}" \
+            -DARIAFLOW_REQUIRE_LIBTORRENT=ON \
+            -DARIAFLOW_BUILD_TESTS=ON
+          cmake --build build --parallel
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+
+      - name: Build self-contained AppImage (with bundled aria2c & libtorrent)
+        run: |
+          set -euo pipefail
+          DESTDIR=AppDir cmake --install build
+          cp "$(command -v aria2c)" AppDir/usr/bin/aria2c
+          chmod +x AppDir/usr/bin/ariaflow AppDir/usr/bin/aria2c
+          mkdir -p AppDir/usr/share/ariaflow
+          cp -L /etc/ssl/certs/ca-certificates.crt AppDir/usr/share/ariaflow/cacert.pem
+
+          mkdir -p tools release_out
+          wget -q -O tools/linuxdeploy-x86_64.AppImage \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          wget -q -O tools/linuxdeploy-plugin-qt-x86_64.AppImage \
+            https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x tools/linuxdeploy*.AppImage
+
+          EXTRA_PLATFORMS=""
+          for wp in libqwayland-generic.so libqwayland-egl.so libqwayland.so; do
+            if [ -f "${QT_ROOT_DIR}/plugins/platforms/${wp}" ]; then
+              EXTRA_PLATFORMS="${EXTRA_PLATFORMS:+${EXTRA_PLATFORMS};}${wp}"
+            fi
+          done
+
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          export QMAKE="${QT_ROOT_DIR}/bin/qmake"
+          export QML_SOURCES_PATHS="${PWD}/qml"
+          export VERSION="${RELEASE_TAG}"
+          export EXTRA_PLATFORM_PLUGINS="${EXTRA_PLATFORMS}"
+          export EXTRA_QT_PLUGINS="sqldrivers/libqsqlite.so;tls;platformthemes;imageformats;xcbglintegrations;wayland-shell-integration;wayland-decoration-client;wayland-graphics-integration-client"
+          export PATH="${PWD}/tools:${PATH}"
+
+          tools/linuxdeploy-x86_64.AppImage \
+            --appdir AppDir \
+            --executable AppDir/usr/bin/ariaflow \
+            --executable AppDir/usr/bin/aria2c \
+            --desktop-file AppDir/usr/share/applications/ariaflow.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/512x512/apps/ariaflow.png \
+            --plugin qt
+
+          # Prune unused SQL drivers if any slipped in
+          if [ -d AppDir/usr/plugins/sqldrivers ]; then
+            find AppDir/usr/plugins/sqldrivers -name 'libqsql*.so' ! -name 'libqsqlite.so' -delete
+          fi
+
+          # Verify zero unresolved shared libraries inside AppDir
+          MISSING=0
+          for bin in AppDir/usr/bin/ariaflow AppDir/usr/bin/aria2c AppDir/usr/plugins/sqldrivers/libqsqlite.so; do
+            if [ -f "${bin}" ]; then
+              if LD_LIBRARY_PATH="AppDir/usr/lib" ldd "${bin}" | grep -q "not found"; then
+                echo "ERROR: Missing shared libs in ${bin}:" >&2
+                LD_LIBRARY_PATH="AppDir/usr/lib" ldd "${bin}" | grep "not found" >&2
+                MISSING=1
+              fi
+            fi
+          done
+          if [ "${MISSING}" -ne 0 ]; then exit 1; fi
+
+          # Produce final AppImage
+          tools/linuxdeploy-x86_64.AppImage \
+            --appdir AppDir \
+            --output appimage
+
+          generated="$(find . -maxdepth 1 -type f -name '*.AppImage' -print -quit)"
+          if [ -z "${generated}" ]; then
+            echo "ERROR: Generated AppImage not found" >&2
+            exit 1
+          fi
+          mv "${generated}" "release_out/AriaFlow-${RELEASE_TAG}-linux-x86_64.AppImage"
+          chmod +x "release_out/AriaFlow-${RELEASE_TAG}-linux-x86_64.AppImage"
+
+      - name: Smoke-test packaged Linux AppImage
+        run: |
+          set -euo pipefail
+          test -f AppDir/usr/share/ariaflow/cacert.pem
+          AppDir/usr/bin/aria2c --version | head -n 3
+          xvfb-run -a env \
+            QT_QPA_PLATFORM=xcb \
+            ARIAFLOW_SMOKE_TEST=1 \
+            ARIAFLOW_SMOKE_REQUIRE_ARIA2=1 \
+            LD_LIBRARY_PATH="" \
+            QT_PLUGIN_PATH="" \
+            QML_IMPORT_PATH="" \
+            QML2_IMPORT_PATH="" \
+            ./release_out/AriaFlow-${RELEASE_TAG}-linux-x86_64.AppImage --appimage-extract-and-run
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ariaflow-linux-x86_64
+          path: release_out/*
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, package-macos, package-windows, package-linux]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-22.04
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums and release notes
+        run: |
+          cd release_assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+          cd ..
+
+          python3 - <<'PY'
+          import os, re, subprocess
+
+          tag = os.environ["RELEASE_TAG"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+
+          tags = git("tag", "--list", "v*", "--sort=-v:refname").splitlines()
+          prev = ""
+          if tag in tags:
+              idx = tags.index(tag)
+              if idx + 1 < len(tags):
+                  prev = tags[idx + 1]
+
+          rev_range = f"{prev}..{tag}" if prev else tag
+          raw_commits = git("log", rev_range, "--no-merges", "--pretty=format:%s (%h)").splitlines()
+
+          feats, fixes, others = [], [], []
+          for line in raw_commits:
+              if not line or re.match(r"^chore:\s*release\s+v", line, re.I):
+                  continue
+              if re.match(r"^feat(\(.+?\))?:", line, re.I):
+                  feats.append(line)
+              elif re.match(r"^fix(\(.+?\))?:", line, re.I):
+                  fixes.append(line)
+              else:
+                  others.append(line)
+
+          commit_sections = []
+          if feats:
+              commit_sections.append("#### Features\n" + "\n".join(f"- {c}" for c in feats))
+          if fixes:
+              commit_sections.append("#### Bug Fixes\n" + "\n".join(f"- {c}" for c in fixes))
+          if others:
+              commit_sections.append("#### Other Changes\n" + "\n".join(f"- {c}" for c in others))
+
+          details = ""
+          if commit_sections:
+              body_commits = "\n\n".join(commit_sections)
+              details = f"\n\n<details>\n<summary>Detailed Commits</summary>\n\n{body_commits}\n\n</details>"
+
+          compare = f"\n\n**Full Changelog**: https://github.com/{repo}/compare/{prev}...{tag}" if prev else ""
+
+          notes = f"""## AriaFlow {tag}
+
+### 中文说明
+开箱即用的跨平台轻量下载器发行版，**已完整打包全部运行库与下载引擎，无需额外安装依赖或手动下载 `aria2c`**：
+- **内置 `aria2c` 引擎（全平台）**：开箱即可使用 HTTP / HTTPS / FTP / BitTorrent / Magnet 多线程下载。
+- **内置 `libtorrent` 双引擎（macOS / Linux）**：原生支持 uTP / DHT / PEX 高速 BT 下载与代理热切换。
+- **零外部依赖**：已内置 Qt 6 运行时、QML 模块、SQLite / TLS 插件与 MSVC C++ 运行库（Windows 无需安装 `vc_redist`）。
+
+#### 下载包说明
+- **macOS 14+ (Apple Silicon / arm64)**：`AriaFlow-{tag}-macos-arm64.dmg`（推荐，拖入「应用程序」即可）或 `.zip`。若首次打开提示“无法验证开发者”，在终端执行一次 `xattr -cr /Applications/AriaFlow.app` 后打开即可。
+- **Windows (x64 绿色便携版)**：`AriaFlow-{tag}-windows-x64.zip`，解压后直接双击 `AriaFlow.exe` 运行。
+- **Linux (x86_64 AppImage)**：`AriaFlow-{tag}-linux-x86_64.AppImage`，赋予执行权限（`chmod +x`）后直接运行。
+
+---
+
+### English Release Notes
+Self-contained, open-and-use cross-platform download manager — **zero extra downloads or runtime installation required**:
+- **Bundled `aria2c` engine (all platforms)**: Ready immediately for multi-connection HTTP/HTTPS/FTP/BitTorrent/Magnet downloads.
+- **Bundled `libtorrent` dual engine (macOS / Linux)**: Native uTP / DHT / PEX BitTorrent engine with live proxy switching.
+- **Zero external dependencies**: Bundles Qt 6 runtime, QML modules, SQLite & TLS plugins, and MSVC CRT DLLs (no `vc_redist` needed on Windows).
+
+#### Packages
+- **macOS 14+ (Apple Silicon / arm64)**: `AriaFlow-{tag}-macos-arm64.dmg` (drag to `Applications`) or `.zip`. If Gatekeeper prompts on first launch for an ad-hoc signed build, run `xattr -cr /Applications/AriaFlow.app` once.
+- **Windows (x64 Portable)**: `AriaFlow-{tag}-windows-x64.zip` — extract and launch `AriaFlow.exe`.
+- **Linux (x86_64 AppImage)**: `AriaFlow-{tag}-linux-x86_64.AppImage` — `chmod +x` and run directly.{details}{compare}
+"""
+          with open("release_notes.md", "w", encoding="utf-8") as f:
+              f.write(notes)
+          PY
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: AriaFlow ${{ env.RELEASE_TAG }}
+          prerelease: ${{ github.ref_type != 'tag' && github.event.inputs.tag == '' }}
+          files: release_assets/*
+          body_path: release_notes.md

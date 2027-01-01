@@ -14,6 +14,11 @@ QtObject {
     readonly property color sidebar: darkMode ? "#13161E" : "#EEF2F7"
     readonly property color border: darkMode ? "#282E3D" : "#E2E8F0"
     readonly property color inputBg: darkMode ? "#12151D" : "#F8FAFC"
+    readonly property color progressTrack: darkMode ? "#262C3A" : "#E5EAF2"
+    readonly property color pieceEmpty: darkMode ? "#242A38" : "#E5EAF2"
+    readonly property color badgeMutedBg: darkMode ? "#232836" : "#E2E8F0"
+    readonly property color tooltipBg: darkMode ? "#262D3F" : "#1E293B"
+    readonly property color tooltipText: "#F8FAFC"
 
     // Text tokens
     readonly property color textPrimary: darkMode ? "#F1F5F9" : "#0F172A"
@@ -30,11 +35,18 @@ QtObject {
     readonly property color warningSubtle: darkMode ? "#332611" : "#FEF3C7"
     readonly property color error: darkMode ? "#EF4444" : "#DC2626"
     readonly property color errorSubtle: darkMode ? "#36181A" : "#FEE2E2"
+    readonly property color btAccent: darkMode ? "#A78BFA" : "#7C3AED"
 
     // Geometry tokens
     readonly property int radiusCard: 12
     readonly property int radiusControl: 8
     readonly property int radiusPill: 999
+
+    function revealLabel() {
+        if (Qt.platform.os === "osx") return "在访达中显示"
+        if (Qt.platform.os === "windows") return "在资源管理器中显示"
+        return "打开所在目录"
+    }
 
     function statusColor(status) {
         if (status === "active") return primary
@@ -55,8 +67,15 @@ QtObject {
     }
 
     function protocolColor(protocol) {
-        if (protocol === "BT") return "#8B5CF6"
+        if (protocol === "BT") return btAccent
         if (protocol === "HTTPS") return success
         return primary
+    }
+
+    function formatPercent(progress, status) {
+        if (status === "complete") return "100%"
+        var pct = Math.floor(Math.max(0, Math.min(1, Number(progress || 0))) * 100)
+        if (pct >= 100) pct = 99
+        return pct + "%"
     }
 }

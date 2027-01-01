@@ -7,16 +7,39 @@ Dialog {
     id: root
 
     modal: true
+    dim: true
     padding: 0
-    width: Math.min(parent ? parent.width - 32 : 460, 460)
-    anchors.centerIn: parent
+    width: Math.min(Overlay.overlay ? Overlay.overlay.width - 32 : 460, 460)
+    anchors.centerIn: Overlay.overlay
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     property string selectedMode: appController.proxyMode
+    property string validationError: ""
 
     function openWithCurrent() {
         selectedMode = appController.proxyMode
         manualProxyField.text = appController.manualProxyUrl
+        validationError = ""
+        appController.detectSystemProxyPreview()
         open()
+    }
+
+    function submitProxy() {
+        if (selectedMode === "manual") {
+            var err = appController.validateManualProxy(manualProxyField.text)
+            if (err.length > 0) {
+                validationError = err
+                manualProxyField.forceActiveFocus()
+                return
+            }
+        }
+        validationError = ""
+        appController.setProxyConfig(root.selectedMode, manualProxyField.text)
+        root.close()
+    }
+
+    Overlay.modal: Rectangle {
+        color: Qt.rgba(0, 0, 0, 0.45)
     }
 
     background: Rectangle {
@@ -45,7 +68,7 @@ Dialog {
                     color: Theme.textPrimary
                 }
                 Label {
-                    text: "通过 aria2.changeGlobalOption 实时热生效，无需重启引擎"
+                    text: "实时热更新 aria2 与 libtorrent 代理配置，无需重启引擎（仅作用于本机节点）"
                     font.pixelSize: 11
                     color: Theme.textSecondary
                     wrapMode: Text.WordWrap
@@ -54,12 +77,13 @@ Dialog {
             }
 
             Button {
+                id: closeProxyBtn
                 implicitWidth: 28
                 implicitHeight: 28
                 padding: 0
                 background: Rectangle {
                     radius: Theme.radiusControl
-                    color: parent.hovered ? Theme.surfaceHover : "transparent"
+                    color: closeProxyBtn.hovered ? Theme.surfaceHover : "transparent"
                 }
                 contentItem: Label {
                     text: "✕"
@@ -74,7 +98,7 @@ Dialog {
 
         Rectangle {
             Layout.fillWidth: true
-            height: 1
+            Layout.preferredHeight: 1
             color: Theme.border
         }
 
@@ -96,12 +120,17 @@ Dialog {
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.selectedMode = "system"
+                    onClicked: {
+                        root.selectedMode = "system"
+                        root.validationError = ""
+                    }
                 }
 
                 ColumnLayout {
                     id: sysCol
-                    anchors.fill: parent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
                     anchors.margins: 10
                     spacing: 4
 
@@ -115,12 +144,13 @@ Dialog {
                             Layout.fillWidth: true
                         }
                         Button {
+                            id: redetectBtn
                             implicitHeight: 24
                             leftPadding: 8
                             rightPadding: 8
                             background: Rectangle {
                                 radius: 6
-                                color: parent.hovered ? Theme.surfaceHover : Theme.surface
+                                color: redetectBtn.hovered ? Theme.surfaceHover : Theme.surface
                                 border.width: 1
                                 border.color: Theme.border
                             }
@@ -131,15 +161,12 @@ Dialog {
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
-                            onClicked: {
-                                root.selectedMode = "system"
-                                appController.setProxyConfig("system", manualProxyField.text)
-                            }
+                            onClicked: appController.detectSystemProxyPreview()
                         }
                     }
 
                     Label {
-                        text: appController.proxyStatusSummary
+                        text: appController.systemProxyPreview
                         font.pixelSize: 11
                         color: Theme.textSecondary
                         wrapMode: Text.WordWrap
@@ -165,12 +192,14 @@ Dialog {
 
                 ColumnLayout {
                     id: manCol
-                    anchors.fill: parent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
                     anchors.margins: 10
                     spacing: 8
 
                     Label {
-                        text: "手动指定 HTTP 代理"
+                        text: "手动指定代理地址"
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                         color: Theme.textPrimary
@@ -180,24 +209,37 @@ Dialog {
                         id: manualProxyField
                         Layout.fillWidth: true
                         implicitHeight: 34
-                        placeholderText: "例如 http://127.0.0.1:7890"
+                        placeholderText: "例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7891"
                         placeholderTextColor: Theme.textSecondary
                         color: Theme.textPrimary
                         font.pixelSize: 12
                         leftPadding: 10
                         rightPadding: 10
                         onActiveFocusChanged: if (activeFocus) root.selectedMode = "manual"
+                        onTextChanged: root.validationError = ""
+                        onAccepted: root.submitProxy()
 
                         background: Rectangle {
                             radius: Theme.radiusControl
                             color: Theme.surface
                             border.width: 1
-                            border.color: manualProxyField.activeFocus ? Theme.primary : Theme.border
+                            border.color: root.validationError.length > 0
+                                          ? Theme.error
+                                          : (manualProxyField.activeFocus ? Theme.primary : Theme.border)
                         }
                     }
 
                     Label {
-                        text: "提示：aria2 原生支持 HTTP/HTTPS 代理（Clash/Mihomo 等直接填混合端口即可）"
+                        visible: root.validationError.length > 0
+                        text: root.validationError
+                        font.pixelSize: 11
+                        color: Theme.error
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+
+                    Label {
+                        text: "提示：HTTP/混合端口同时支持 aria2 与 libtorrent；SOCKS5 代理仅作用于 libtorrent。"
                         font.pixelSize: 11
                         color: Theme.textSecondary
                         wrapMode: Text.WordWrap
@@ -218,12 +260,17 @@ Dialog {
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.selectedMode = "none"
+                    onClicked: {
+                        root.selectedMode = "none"
+                        root.validationError = ""
+                    }
                 }
 
                 ColumnLayout {
                     id: dirCol
-                    anchors.fill: parent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
                     anchors.margins: 10
                     spacing: 2
 
@@ -237,6 +284,8 @@ Dialog {
                         text: "忽略系统代理设置，所有任务直接连接目标服务器"
                         font.pixelSize: 11
                         color: Theme.textSecondary
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
                     }
                 }
             }
@@ -244,7 +293,7 @@ Dialog {
 
         Rectangle {
             Layout.fillWidth: true
-            height: 1
+            Layout.preferredHeight: 1
             color: Theme.border
         }
 
@@ -258,11 +307,12 @@ Dialog {
             Item { Layout.fillWidth: true }
 
             Button {
+                id: cancelProxyBtn
                 implicitHeight: 36
                 implicitWidth: 84
                 background: Rectangle {
                     radius: Theme.radiusControl
-                    color: parent.hovered ? Theme.surfaceHover : "transparent"
+                    color: cancelProxyBtn.hovered ? Theme.surfaceHover : "transparent"
                     border.width: 1
                     border.color: Theme.border
                 }
@@ -277,11 +327,12 @@ Dialog {
             }
 
             Button {
+                id: saveProxyBtn
                 implicitHeight: 36
                 implicitWidth: 104
                 background: Rectangle {
                     radius: Theme.radiusControl
-                    color: parent.hovered ? Theme.primaryHover : Theme.primary
+                    color: saveProxyBtn.hovered ? Theme.primaryHover : Theme.primary
                 }
                 contentItem: Label {
                     text: "保存并生效"
@@ -291,10 +342,7 @@ Dialog {
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
-                onClicked: {
-                    appController.setProxyConfig(root.selectedMode, manualProxyField.text)
-                    root.close()
-                }
+                onClicked: root.submitProxy()
             }
         }
     }

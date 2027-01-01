@@ -15,10 +15,27 @@ ApplicationWindow {
     color: Theme.bg
 
     readonly property bool isMobile: width < 760
+    readonly property bool isCompactDesktop: width >= 760 && width < 1020
     property string activeFilter: "all"
     property string selectedGid: ""
     property var selectedTaskData: ({})
-    property int mobileTabIndex: 0 // 0: 下载中, 1: 已完成, 2: 节点
+    property int mobileTabIndex: 0 // 0: 进行中/全部未完成, 1: 已完成, 2: 节点
+
+    Binding {
+        target: Theme
+        property: "darkMode"
+        value: appController.darkMode
+    }
+
+    function countForFilter(key) {
+        if (key === "all") return appController.taskModel.totalCount
+        if (key === "active") return appController.taskModel.activeCount
+        if (key === "paused") return appController.taskModel.pausedCount
+        if (key === "completed") return appController.taskModel.completedCount
+        if (key === "bt") return appController.taskModel.btCount
+        if (key === "error") return appController.taskModel.errorCount
+        return 0
+    }
 
     function refreshSelectedTask() {
         if (selectedGid.length === 0) {
@@ -29,6 +46,9 @@ ApplicationWindow {
         if (!data || !data.gid) {
             selectedGid = ""
             selectedTaskData = ({})
+            if (mobileInspectorSheet.opened) {
+                mobileInspectorSheet.close()
+            }
         } else {
             selectedTaskData = data
         }
@@ -42,34 +62,62 @@ ApplicationWindow {
     function selectTask(gid) {
         selectedGid = gid
         refreshSelectedTask()
-        if (isMobile && selectedGid.length > 0) {
+        if ((isMobile || isCompactDesktop) && selectedGid.length > 0) {
             mobileInspectorSheet.open()
+        }
+    }
+
+    function requestRemoveTask(gid, taskName, status) {
+        deleteConfirmDialog.openForTask(gid, taskName, status)
+    }
+
+    Component.onCompleted: {
+        if (isMobile) {
+            applyFilter(mobileTabIndex === 1 ? "completed" : "downloading")
         }
     }
 
     onIsMobileChanged: {
         if (isMobile) {
             if (mobileTabIndex === 0) {
-                applyFilter("active")
+                applyFilter("downloading")
             } else if (mobileTabIndex === 1) {
                 applyFilter("completed")
             }
         } else {
-            mobileInspectorSheet.close()
+            if (!isCompactDesktop) {
+                mobileInspectorSheet.close()
+            }
             applyFilter("all")
         }
     }
 
-    // Keep inspector data synced whenever task model updates
+    // Keyboard shortcuts
+    Shortcut {
+        sequences: [StandardKey.New]
+        onActivated: newTaskDialog.openFresh()
+    }
+    Shortcut {
+        sequences: [StandardKey.Find]
+        onActivated: {
+            if (!window.isMobile) {
+                desktopSearch.forceActiveFocus()
+                desktopSearch.selectAll()
+            } else {
+                mobileSearch.forceActiveFocus()
+                mobileSearch.selectAll()
+            }
+        }
+    }
+    Shortcut {
+        sequences: ["Ctrl+,", "Meta+,"]
+        onActivated: proxyDialog.openWithCurrent()
+    }
+
+    // Single coalesced listener for inspector refresh (avoids duplicate rebuilds)
     Connections {
         target: appController.taskModel
-        function onCountsChanged() {
-            window.refreshSelectedTask()
-        }
-        function onModelReset() {
-            window.refreshSelectedTask()
-        }
-        function onDataChanged() {
+        function onTasksRefreshed() {
             window.refreshSelectedTask()
         }
     }
@@ -79,6 +127,25 @@ ApplicationWindow {
         target: appController
         function onToastMessage(message) {
             toastBanner.show(message)
+        }
+    }
+
+    // Window-level .torrent drag-and-drop support
+    DropArea {
+        anchors.fill: parent
+        z: 50
+        keys: ["text/uri-list"]
+        onDropped: function(drop) {
+            if (drop.hasUrls && drop.urls.length > 0) {
+                for (var i = 0; i < drop.urls.length; ++i) {
+                    var u = String(drop.urls[i])
+                    if (u.toLowerCase().endsWith(".torrent")) {
+                        newTaskDialog.openWithTorrentUrl(drop.urls[i])
+                        drop.acceptProposedAction()
+                        return
+                    }
+                }
+            }
         }
     }
 
@@ -93,7 +160,7 @@ ApplicationWindow {
         // Top Toolbar
         Rectangle {
             Layout.fillWidth: true
-            height: 58
+            Layout.preferredHeight: 58
             color: Theme.surface
 
             Rectangle {
@@ -108,9 +175,8 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.leftMargin: 16
                 anchors.rightMargin: 16
-                spacing: 10
+                spacing: 8
 
-                // Brand logo & title
                 Image {
                     source: "qrc:/icons/appicon.png"
                     sourceSize.width: 56
@@ -127,15 +193,16 @@ ApplicationWindow {
                     color: Theme.textPrimary
                 }
 
-                // Node status pill (click to configure node)
+                // Node status pill
                 Button {
+                    id: desktopNodeBtn
                     implicitHeight: 32
-                    leftPadding: 12
-                    rightPadding: 12
+                    leftPadding: 10
+                    rightPadding: 10
 
                     background: Rectangle {
                         radius: Theme.radiusPill
-                        color: parent.hovered ? Theme.surfaceHover : Theme.inputBg
+                        color: desktopNodeBtn.hovered ? Theme.surfaceHover : Theme.inputBg
                         border.width: 1
                         border.color: Theme.border
                     }
@@ -143,8 +210,8 @@ ApplicationWindow {
                     contentItem: RowLayout {
                         spacing: 7
                         Rectangle {
-                            width: 8
-                            height: 8
+                            Layout.preferredWidth: 8
+                            Layout.preferredHeight: 8
                             radius: 4
                             color: appController.rpcConnected ? Theme.success : Theme.warning
                         }
@@ -168,9 +235,10 @@ ApplicationWindow {
                 TextField {
                     id: desktopSearch
                     Layout.fillWidth: true
-                    Layout.maximumWidth: 320
+                    Layout.minimumWidth: 120
+                    Layout.maximumWidth: 300
                     implicitHeight: 34
-                    placeholderText: "搜索任务名称或协议..."
+                    placeholderText: "搜索任务名称、协议或链接..."
                     placeholderTextColor: Theme.textSecondary
                     color: Theme.textPrimary
                     font.pixelSize: 13
@@ -187,20 +255,22 @@ ApplicationWindow {
                     onTextChanged: appController.setSearchQuery(text)
                 }
 
-                Item { Layout.fillWidth: true }
+                Item { Layout.fillWidth: true; Layout.minimumWidth: 4 }
 
                 // BT Engine Switcher Pill
                 Button {
+                    id: desktopBtEngineBtn
                     visible: appController.activeNodeId === "local" && appController.libtorrentAvailable
                     implicitHeight: 34
                     leftPadding: 10
                     rightPadding: 10
                     ToolTip.visible: hovered
+                    ToolTip.delay: 400
                     ToolTip.text: "点击切换本机 BT/磁力下载引擎（libtorrent uTP / aria2）"
 
                     background: Rectangle {
                         radius: Theme.radiusControl
-                        color: parent.hovered ? Theme.surfaceHover : Theme.inputBg
+                        color: desktopBtEngineBtn.hovered ? Theme.surfaceHover : Theme.inputBg
                         border.width: 1
                         border.color: appController.btEngine === "libtorrent" ? Theme.protocolColor("BT") : Theme.border
                     }
@@ -208,13 +278,15 @@ ApplicationWindow {
                     contentItem: RowLayout {
                         spacing: 6
                         Rectangle {
-                            width: 7
-                            height: 7
+                            Layout.preferredWidth: 7
+                            Layout.preferredHeight: 7
                             radius: 3.5
                             color: appController.btEngine === "libtorrent" ? Theme.protocolColor("BT") : Theme.textSecondary
                         }
                         Label {
-                            text: appController.btEngineLabel
+                            text: window.isCompactDesktop
+                                  ? (appController.btEngine === "libtorrent" ? "LT" : "aria2")
+                                  : appController.btEngineLabel
                             font.pixelSize: 12
                             font.weight: Font.Medium
                             color: Theme.textPrimary
@@ -226,29 +298,31 @@ ApplicationWindow {
 
                 // Proxy Settings Button
                 Button {
+                    id: desktopProxyBtn
                     implicitHeight: 34
                     leftPadding: 10
                     rightPadding: 10
                     ToolTip.visible: hovered
+                    ToolTip.delay: 400
                     ToolTip.text: appController.proxyStatusSummary
 
                     background: Rectangle {
                         radius: Theme.radiusControl
-                        color: parent.hovered ? Theme.surfaceHover : Theme.inputBg
+                        color: desktopProxyBtn.hovered ? Theme.surfaceHover : Theme.inputBg
                         border.width: 1
-                        border.color: appController.effectiveProxyUrl.length > 0 ? Theme.primary : Theme.border
+                        border.color: appController.proxyActive ? Theme.primary : Theme.border
                     }
 
                     contentItem: RowLayout {
                         spacing: 6
                         Rectangle {
-                            width: 7
-                            height: 7
+                            Layout.preferredWidth: 7
+                            Layout.preferredHeight: 7
                             radius: 3.5
-                            color: appController.effectiveProxyUrl.length > 0 ? Theme.primary : Theme.textSecondary
+                            color: appController.proxyActive ? Theme.primary : Theme.textSecondary
                         }
                         Label {
-                            text: appController.proxyBadgeLabel
+                            text: window.isCompactDesktop ? "代理" : appController.proxyBadgeLabel
                             font.pixelSize: 12
                             font.weight: Font.Medium
                             color: Theme.textPrimary
@@ -260,19 +334,23 @@ ApplicationWindow {
 
                 // Pause All
                 Button {
+                    id: pauseAllBtn
                     implicitHeight: 34
-                    leftPadding: 12
-                    rightPadding: 12
+                    leftPadding: window.isCompactDesktop ? 9 : 12
+                    rightPadding: window.isCompactDesktop ? 9 : 12
+                    ToolTip.visible: hovered && window.isCompactDesktop
+                    ToolTip.delay: 400
+                    ToolTip.text: "全部暂停"
 
                     background: Rectangle {
                         radius: Theme.radiusControl
-                        color: parent.hovered ? Theme.surfaceHover : "transparent"
+                        color: pauseAllBtn.hovered ? Theme.surfaceHover : "transparent"
                         border.width: 1
                         border.color: Theme.border
                     }
 
                     contentItem: Label {
-                        text: "全部暂停"
+                        text: window.isCompactDesktop ? "⏸" : "全部暂停"
                         font.pixelSize: 12
                         font.weight: Font.Medium
                         color: Theme.textPrimary
@@ -285,19 +363,23 @@ ApplicationWindow {
 
                 // Resume All
                 Button {
+                    id: resumeAllBtn
                     implicitHeight: 34
-                    leftPadding: 12
-                    rightPadding: 12
+                    leftPadding: window.isCompactDesktop ? 9 : 12
+                    rightPadding: window.isCompactDesktop ? 9 : 12
+                    ToolTip.visible: hovered && window.isCompactDesktop
+                    ToolTip.delay: 400
+                    ToolTip.text: "全部继续"
 
                     background: Rectangle {
                         radius: Theme.radiusControl
-                        color: parent.hovered ? Theme.surfaceHover : "transparent"
+                        color: resumeAllBtn.hovered ? Theme.surfaceHover : "transparent"
                         border.width: 1
                         border.color: Theme.border
                     }
 
                     contentItem: Label {
-                        text: "全部继续"
+                        text: window.isCompactDesktop ? "▶" : "全部继续"
                         font.pixelSize: 12
                         font.weight: Font.Medium
                         color: Theme.textPrimary
@@ -310,15 +392,17 @@ ApplicationWindow {
 
                 // Theme Toggle
                 Button {
+                    id: desktopThemeBtn
                     implicitWidth: 34
                     implicitHeight: 34
                     padding: 0
                     ToolTip.visible: hovered
+                    ToolTip.delay: 400
                     ToolTip.text: Theme.darkMode ? "切换浅色模式" : "切换深色模式"
 
                     background: Rectangle {
                         radius: Theme.radiusControl
-                        color: parent.hovered ? Theme.surfaceHover : "transparent"
+                        color: desktopThemeBtn.hovered ? Theme.surfaceHover : "transparent"
                         border.width: 1
                         border.color: Theme.border
                     }
@@ -331,18 +415,19 @@ ApplicationWindow {
                         verticalAlignment: Text.AlignVCenter
                     }
 
-                    onClicked: Theme.darkMode = !Theme.darkMode
+                    onClicked: appController.darkMode = !appController.darkMode
                 }
 
                 // + New Task
                 Button {
+                    id: newTaskBtn
                     implicitHeight: 34
                     leftPadding: 14
                     rightPadding: 14
 
                     background: Rectangle {
                         radius: Theme.radiusControl
-                        color: parent.hovered ? Theme.primaryHover : Theme.primary
+                        color: newTaskBtn.hovered ? Theme.primaryHover : Theme.primary
                     }
 
                     contentItem: Label {
@@ -363,7 +448,7 @@ ApplicationWindow {
         Rectangle {
             Layout.fillWidth: true
             visible: appController.engineMissing || appController.engineStopped || appController.engineInstalling
-            implicitHeight: visible ? 44 : 0
+            Layout.preferredHeight: visible ? 44 : 0
             color: Qt.alpha(Theme.warning, Theme.darkMode ? 0.16 : 0.12)
 
             Rectangle {
@@ -385,7 +470,7 @@ ApplicationWindow {
                     text: appController.engineInstalling
                           ? (appController.engineInstallStatus.length > 0 ? appController.engineInstallStatus : "正在自动适配并安装 aria2 引擎...")
                           : (appController.engineStopped
-                             ? "本机 aria2c 已安装但当前未运行（点击右侧按钮立即启动）"
+                             ? (appController.statusBanner.length > 0 ? appController.statusBanner : "本机 aria2c 当前未运行（点击右侧按钮立即启动）")
                              : "未检测到本机 aria2c 下载引擎（可一键自动安装，或点击顶部节点切换至远程 NAS）")
                     font.pixelSize: 12
                     font.weight: Font.Medium
@@ -394,6 +479,7 @@ ApplicationWindow {
                 }
 
                 Button {
+                    id: engineActionBtn
                     implicitHeight: 28
                     leftPadding: 12
                     rightPadding: 12
@@ -401,7 +487,9 @@ ApplicationWindow {
 
                     background: Rectangle {
                         radius: Theme.radiusControl
-                        color: !parent.enabled ? Qt.alpha(Theme.primary, 0.45) : (parent.hovered ? Theme.primaryHover : Theme.primary)
+                        color: !engineActionBtn.enabled
+                               ? Qt.alpha(Theme.primary, 0.45)
+                               : (engineActionBtn.hovered ? Theme.primaryHover : Theme.primary)
                     }
 
                     contentItem: Label {
@@ -434,7 +522,7 @@ ApplicationWindow {
 
             // Left Sidebar
             Rectangle {
-                Layout.preferredWidth: 210
+                Layout.preferredWidth: 204
                 Layout.fillHeight: true
                 color: Theme.sidebar
 
@@ -461,18 +549,23 @@ ApplicationWindow {
                         Layout.bottomMargin: 2
                     }
 
+                    // Static descriptor array: buttons are NEVER destroyed/recreated on count changes
                     Repeater {
                         model: [
-                            { key: "all",       label: "全部任务", count: appController.taskModel.totalCount },
-                            { key: "active",    label: "下载中",   count: appController.taskModel.activeCount },
-                            { key: "paused",    label: "已暂停",   count: appController.taskModel.pausedCount },
-                            { key: "completed", label: "已完成",   count: appController.taskModel.completedCount },
-                            { key: "bt",        label: "BT 种子",  count: appController.taskModel.btCount }
+                            { key: "all",       label: "全部任务" },
+                            { key: "active",    label: "下载中" },
+                            { key: "paused",    label: "已暂停" },
+                            { key: "completed", label: "已完成" },
+                            { key: "bt",        label: "BT 种子" },
+                            { key: "error",     label: "异常任务" }
                         ]
 
                         delegate: Button {
+                            id: navBtn
                             required property var modelData
                             readonly property bool active: window.activeFilter === modelData.key
+                            readonly property int itemCount: window.countForFilter(modelData.key)
+                            visible: modelData.key !== "error" || itemCount > 0 || active
                             Layout.fillWidth: true
                             implicitHeight: 38
                             leftPadding: 10
@@ -480,40 +573,44 @@ ApplicationWindow {
 
                             background: Rectangle {
                                 radius: Theme.radiusControl
-                                color: active
+                                color: navBtn.active
                                        ? Theme.surfaceActive
-                                       : (parent.hovered ? Theme.surfaceHover : "transparent")
+                                       : (navBtn.hovered ? Theme.surfaceHover : "transparent")
                             }
 
                             contentItem: RowLayout {
                                 spacing: 8
                                 Label {
                                     Layout.fillWidth: true
-                                    text: modelData.label
+                                    text: navBtn.modelData.label
                                     font.pixelSize: 13
-                                    font.weight: active ? Font.DemiBold : Font.Normal
-                                    color: active ? Theme.primary : Theme.textPrimary
+                                    font.weight: navBtn.active ? Font.DemiBold : Font.Normal
+                                    color: navBtn.active
+                                           ? (navBtn.modelData.key === "error" ? Theme.error : Theme.primary)
+                                           : Theme.textPrimary
                                 }
                                 Rectangle {
                                     implicitWidth: Math.max(24, countLbl.implicitWidth + 10)
                                     implicitHeight: 20
                                     radius: Theme.radiusPill
-                                    color: active
-                                           ? Qt.alpha(Theme.primary, 0.16)
-                                           : (Theme.darkMode ? "#232836" : "#E2E8F0")
+                                    color: navBtn.active
+                                           ? Qt.alpha(navBtn.modelData.key === "error" ? Theme.error : Theme.primary, 0.16)
+                                           : Theme.badgeMutedBg
 
                                     Label {
                                         id: countLbl
                                         anchors.centerIn: parent
-                                        text: String(modelData.count)
+                                        text: String(navBtn.itemCount)
                                         font.pixelSize: 11
                                         font.weight: Font.Medium
-                                        color: active ? Theme.primary : Theme.textSecondary
+                                        color: navBtn.active
+                                               ? (navBtn.modelData.key === "error" ? Theme.error : Theme.primary)
+                                               : Theme.textSecondary
                                     }
                                 }
                             }
 
-                            onClicked: window.applyFilter(modelData.key)
+                            onClicked: window.applyFilter(navBtn.modelData.key)
                         }
                     }
 
@@ -530,7 +627,9 @@ ApplicationWindow {
 
                         ColumnLayout {
                             id: speedCardCol
-                            anchors.fill: parent
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
                             anchors.margins: 10
                             spacing: 6
 
@@ -590,13 +689,16 @@ ApplicationWindow {
                     anchors.margins: 16
                     spacing: 10
                     clip: true
-                    model: appController.taskModel
+                    model: window.isMobile ? null : appController.taskModel
                     boundsBehavior: Flickable.StopAtBounds
 
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    ScrollBar.vertical: ScrollBar {
+                        id: desktopScrollBar
+                        policy: ScrollBar.AsNeeded
+                    }
 
                     delegate: TaskCard {
-                        width: desktopTaskList.width
+                        width: Math.max(0, desktopTaskList.width - (desktopScrollBar.visible ? 12 : 0))
                         gid: model.gid
                         taskName: model.name
                         protocol: model.protocol
@@ -609,9 +711,13 @@ ApplicationWindow {
                         progress: model.progress
                         taskDir: model.dir
                         primaryFilePath: model.primaryFilePath
+                        errorMessage: model.errorMessage
                         isSelected: window.selectedGid === model.gid
                         onSelected: function(taskGid) {
                             window.selectTask(taskGid)
+                        }
+                        onRemoveRequested: function(taskGid, title, st) {
+                            window.requestRemoveTask(taskGid, title, st)
                         }
                     }
                 }
@@ -631,15 +737,16 @@ ApplicationWindow {
                     }
                     Label {
                         Layout.alignment: Qt.AlignHCenter
-                        text: "点击右上角「+ 新建任务」粘贴 HTTP/HTTPS/Magnet 链接开始下载"
+                        text: "点击右上角「+ 新建任务」粘贴链接，或直接拖入 .torrent 种子文件"
                         font.pixelSize: 12
                         color: Theme.textSecondary
                     }
                 }
             }
 
-            // Right Task Inspector
+            // Right Task Inspector (hidden in compact desktop; opens as bottom sheet on click)
             Rectangle {
+                visible: !window.isCompactDesktop
                 Layout.preferredWidth: 310
                 Layout.fillHeight: true
                 color: Theme.surface
@@ -655,8 +762,11 @@ ApplicationWindow {
                 TaskInspector {
                     anchors.fill: parent
                     anchors.leftMargin: 1
-                    taskData: window.selectedTaskData
+                    taskData: (!window.isMobile && !window.isCompactDesktop) ? window.selectedTaskData : ({})
                     compact: false
+                    onRemoveRequested: function(taskGid, title, st) {
+                        window.requestRemoveTask(taskGid, title, st)
+                    }
                 }
             }
         }
@@ -673,7 +783,7 @@ ApplicationWindow {
         // Mobile Top Header
         Rectangle {
             Layout.fillWidth: true
-            height: 54
+            Layout.preferredHeight: 54
             color: Theme.surface
 
             Rectangle {
@@ -690,6 +800,16 @@ ApplicationWindow {
                 anchors.rightMargin: 14
                 spacing: 8
 
+                Image {
+                    source: "qrc:/icons/appicon.png"
+                    sourceSize.width: 48
+                    sourceSize.height: 48
+                    Layout.preferredWidth: 24
+                    Layout.preferredHeight: 24
+                    smooth: true
+                    mipmap: true
+                }
+
                 Label {
                     text: "AriaFlow"
                     font.pixelSize: 16
@@ -699,8 +819,8 @@ ApplicationWindow {
 
                 Item { Layout.fillWidth: true }
 
-                // Compact node switcher pill
                 Button {
+                    id: mobileNodeBtn
                     implicitHeight: 30
                     leftPadding: 10
                     rightPadding: 10
@@ -715,8 +835,8 @@ ApplicationWindow {
                     contentItem: RowLayout {
                         spacing: 6
                         Rectangle {
-                            width: 7
-                            height: 7
+                            Layout.preferredWidth: 7
+                            Layout.preferredHeight: 7
                             radius: 4
                             color: appController.rpcConnected ? Theme.success : Theme.warning
                         }
@@ -730,8 +850,8 @@ ApplicationWindow {
                     onClicked: remoteNodeDialog.openWithCurrent()
                 }
 
-                // Theme Toggle
                 Button {
+                    id: mobileThemeBtn
                     implicitWidth: 30
                     implicitHeight: 30
                     padding: 0
@@ -751,7 +871,7 @@ ApplicationWindow {
                         verticalAlignment: Text.AlignVCenter
                     }
 
-                    onClicked: Theme.darkMode = !Theme.darkMode
+                    onClicked: appController.darkMode = !appController.darkMode
                 }
             }
         }
@@ -759,7 +879,7 @@ ApplicationWindow {
         // Compact Speed Banner
         Rectangle {
             Layout.fillWidth: true
-            height: 36
+            Layout.preferredHeight: 36
             color: Theme.sidebar
 
             Rectangle {
@@ -799,56 +919,141 @@ ApplicationWindow {
             }
         }
 
+        // Mobile Missing / Stopped Engine Banner
+        Rectangle {
+            Layout.fillWidth: true
+            visible: appController.engineMissing || appController.engineStopped || appController.engineInstalling
+            Layout.preferredHeight: visible ? 40 : 0
+            color: Qt.alpha(Theme.warning, Theme.darkMode ? 0.16 : 0.12)
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 8
+
+                Label {
+                    Layout.fillWidth: true
+                    text: appController.engineInstalling
+                          ? "正在安装引擎..."
+                          : (appController.engineStopped ? "本机 aria2c 未运行" : "未检测到本机 aria2c")
+                    font.pixelSize: 12
+                    color: Theme.textPrimary
+                    elide: Text.ElideRight
+                }
+
+                Button {
+                    id: mobileEngineBtn
+                    implicitHeight: 26
+                    leftPadding: 10
+                    rightPadding: 10
+                    enabled: !appController.engineInstalling
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: Theme.primary
+                    }
+                    contentItem: Label {
+                        text: appController.engineStopped ? "启动" : "安装"
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        color: Theme.textOnPrimary
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: appController.engineStopped ? appController.startLocalEngine() : appController.installLocalEngine()
+                }
+            }
+        }
+
         // Mobile Main Content Area
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
-            // Tab 0 & 1: Task List
-            Item {
+            // Tab 0 & 1: Search + Task List
+            ColumnLayout {
                 anchors.fill: parent
                 visible: window.mobileTabIndex !== 2
+                spacing: 0
 
-                ListView {
-                    id: mobileTaskList
-                    anchors.fill: parent
-                    anchors.margins: 12
-                    spacing: 10
-                    clip: true
-                    model: appController.taskModel
-                    boundsBehavior: Flickable.StopAtBounds
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 46
+                    color: Theme.bg
 
-                    delegate: TaskCard {
-                        width: mobileTaskList.width
-                        gid: model.gid
-                        taskName: model.name
-                        protocol: model.protocol
-                        status: model.status
-                        totalLength: model.totalLength
-                        completedLength: model.completedLength
-                        downloadSpeed: model.downloadSpeed
-                        uploadSpeed: model.uploadSpeed
-                        connections: model.connections
-                        progress: model.progress
-                        taskDir: model.dir
-                        primaryFilePath: model.primaryFilePath
-                        isSelected: window.selectedGid === model.gid
-                        onSelected: function(taskGid) {
-                            window.selectTask(taskGid)
+                    TextField {
+                        id: mobileSearch
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        anchors.topMargin: 8
+                        anchors.bottomMargin: 4
+                        placeholderText: "搜索任务..."
+                        placeholderTextColor: Theme.textSecondary
+                        color: Theme.textPrimary
+                        font.pixelSize: 13
+                        leftPadding: 10
+                        rightPadding: 10
+                        background: Rectangle {
+                            radius: Theme.radiusControl
+                            color: Theme.surface
+                            border.width: 1
+                            border.color: mobileSearch.activeFocus ? Theme.primary : Theme.border
                         }
+                        onTextChanged: appController.setSearchQuery(text)
                     }
                 }
 
-                Label {
-                    anchors.centerIn: parent
-                    visible: mobileTaskList.count === 0
-                    text: window.mobileTabIndex === 0 ? "当前没有进行中的下载任务" : "暂无已完成任务"
-                    font.pixelSize: 13
-                    color: Theme.textSecondary
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    ListView {
+                        id: mobileTaskList
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        spacing: 10
+                        clip: true
+                        model: window.isMobile ? appController.taskModel : null
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        delegate: TaskCard {
+                            width: mobileTaskList.width
+                            gid: model.gid
+                            taskName: model.name
+                            protocol: model.protocol
+                            status: model.status
+                            totalLength: model.totalLength
+                            completedLength: model.completedLength
+                            downloadSpeed: model.downloadSpeed
+                            uploadSpeed: model.uploadSpeed
+                            connections: model.connections
+                            progress: model.progress
+                            taskDir: model.dir
+                            primaryFilePath: model.primaryFilePath
+                            errorMessage: model.errorMessage
+                            isSelected: window.selectedGid === model.gid
+                            onSelected: function(taskGid) {
+                                window.selectTask(taskGid)
+                            }
+                            onRemoveRequested: function(taskGid, title, st) {
+                                window.requestRemoveTask(taskGid, title, st)
+                            }
+                        }
+                    }
+
+                    Label {
+                        anchors.centerIn: parent
+                        visible: mobileTaskList.count === 0
+                        text: window.mobileTabIndex === 0 ? "当前没有未完成的下载任务" : "暂无已完成任务"
+                        font.pixelSize: 13
+                        color: Theme.textSecondary
+                    }
                 }
             }
 
-            // Tab 2: Node Management Panel
+            // Tab 2: Node & Engine Management Panel
             Flickable {
                 anchors.fill: parent
                 anchors.margins: 14
@@ -856,11 +1061,60 @@ ApplicationWindow {
                 clip: true
                 contentWidth: width
                 contentHeight: mobileNodeCol.implicitHeight
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 ColumnLayout {
                     id: mobileNodeCol
                     width: parent.width
                     spacing: 12
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        visible: appController.activeNodeId === "local" && appController.libtorrentAvailable
+                        implicitHeight: mobileBtCol.implicitHeight + 24
+                        radius: Theme.radiusCard
+                        color: Theme.surface
+                        border.width: 1
+                        border.color: Theme.border
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: appController.setBtEngine(appController.btEngine === "libtorrent" ? "aria2" : "libtorrent")
+                        }
+
+                        ColumnLayout {
+                            id: mobileBtCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 12
+                            spacing: 4
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label {
+                                    text: "本机 BT 下载引擎"
+                                    font.pixelSize: 12
+                                    color: Theme.textSecondary
+                                    Layout.fillWidth: true
+                                }
+                                Label {
+                                    text: appController.btEngineLabel + " ⇄"
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    color: Theme.protocolColor("BT")
+                                }
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: "点击切换 libtorrent (uTP) 或 aria2 内核"
+                                font.pixelSize: 11
+                                color: Theme.textSecondary
+                            }
+                        }
+                    }
 
                     Rectangle {
                         Layout.fillWidth: true
@@ -878,7 +1132,9 @@ ApplicationWindow {
 
                         ColumnLayout {
                             id: mobileProxyCol
-                            anchors.fill: parent
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
                             anchors.margins: 12
                             spacing: 6
 
@@ -918,7 +1174,9 @@ ApplicationWindow {
 
                         ColumnLayout {
                             id: nodeInfoCol
-                            anchors.fill: parent
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
                             anchors.margins: 12
                             spacing: 8
 
@@ -1057,6 +1315,7 @@ ApplicationWindow {
 
             // Floating + Action Button
             Button {
+                id: mobileFabBtn
                 visible: window.mobileTabIndex !== 2
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -1067,7 +1326,7 @@ ApplicationWindow {
 
                 background: Rectangle {
                     radius: 26
-                    color: parent.hovered ? Theme.primaryHover : Theme.primary
+                    color: mobileFabBtn.hovered ? Theme.primaryHover : Theme.primary
                     border.width: 1
                     border.color: Qt.alpha("#FFFFFF", 0.2)
                 }
@@ -1089,7 +1348,7 @@ ApplicationWindow {
         TabBar {
             id: mobileTabBar
             Layout.fillWidth: true
-            height: 54
+            Layout.preferredHeight: 54
             currentIndex: window.mobileTabIndex
 
             background: Rectangle {
@@ -1106,46 +1365,49 @@ ApplicationWindow {
             onCurrentIndexChanged: {
                 window.mobileTabIndex = currentIndex
                 if (currentIndex === 0) {
-                    window.applyFilter("active")
+                    window.applyFilter("downloading")
                 } else if (currentIndex === 1) {
                     window.applyFilter("completed")
                 }
             }
 
             TabButton {
-                text: "下载中 (" + appController.taskModel.activeCount + ")"
+                id: tabDownloading
+                text: "任务 (" + appController.taskModel.downloadingCount + ")"
                 background: Rectangle { color: "transparent" }
                 contentItem: Label {
-                    text: parent.text
+                    text: tabDownloading.text
                     font.pixelSize: 13
-                    font.weight: parent.checked ? Font.DemiBold : Font.Normal
-                    color: parent.checked ? Theme.primary : Theme.textSecondary
+                    font.weight: tabDownloading.checked ? Font.DemiBold : Font.Normal
+                    color: tabDownloading.checked ? Theme.primary : Theme.textSecondary
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
             }
 
             TabButton {
+                id: tabCompleted
                 text: "已完成 (" + appController.taskModel.completedCount + ")"
                 background: Rectangle { color: "transparent" }
                 contentItem: Label {
-                    text: parent.text
+                    text: tabCompleted.text
                     font.pixelSize: 13
-                    font.weight: parent.checked ? Font.DemiBold : Font.Normal
-                    color: parent.checked ? Theme.primary : Theme.textSecondary
+                    font.weight: tabCompleted.checked ? Font.DemiBold : Font.Normal
+                    color: tabCompleted.checked ? Theme.primary : Theme.textSecondary
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
             }
 
             TabButton {
+                id: tabNode
                 text: "节点"
                 background: Rectangle { color: "transparent" }
                 contentItem: Label {
-                    text: parent.text
+                    text: tabNode.text
                     font.pixelSize: 13
-                    font.weight: parent.checked ? Font.DemiBold : Font.Normal
-                    color: parent.checked ? Theme.primary : Theme.textSecondary
+                    font.weight: tabNode.checked ? Font.DemiBold : Font.Normal
+                    color: tabNode.checked ? Theme.primary : Theme.textSecondary
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -1154,7 +1416,7 @@ ApplicationWindow {
     }
 
     // =========================================================================
-    // MOBILE INSPECTOR BOTTOM SHEET
+    // MOBILE / COMPACT INSPECTOR BOTTOM SHEET
     // =========================================================================
     Popup {
         id: mobileInspectorSheet
@@ -1163,7 +1425,7 @@ ApplicationWindow {
         x: 0
         y: parent.height - height
         width: parent.width
-        height: Math.min(parent.height * 0.78, 520)
+        height: Math.min(parent.height * 0.78, 540)
         padding: 0
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
@@ -1179,9 +1441,171 @@ ApplicationWindow {
         }
 
         contentItem: TaskInspector {
-            taskData: window.selectedTaskData
+            taskData: mobileInspectorSheet.opened ? window.selectedTaskData : ({})
             compact: true
             onCloseRequested: mobileInspectorSheet.close()
+            onRemoveRequested: function(taskGid, title, st) {
+                window.requestRemoveTask(taskGid, title, st)
+            }
+        }
+    }
+
+    // =========================================================================
+    // DELETE CONFIRMATION DIALOG
+    // =========================================================================
+    Dialog {
+        id: deleteConfirmDialog
+        modal: true
+        dim: true
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(420, window.width - 32)
+        padding: 0
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        property string targetGid: ""
+        property string targetName: ""
+        property string targetStatus: ""
+
+        function openForTask(gid, name, status) {
+            targetGid = gid
+            targetName = name
+            targetStatus = status
+            deleteFilesCheck.checked = false
+            open()
+        }
+
+        Overlay.modal: Rectangle {
+            color: Qt.rgba(0, 0, 0, 0.45)
+        }
+
+        background: Rectangle {
+            radius: Theme.radiusCard
+            color: Theme.surface
+            border.width: 1
+            border.color: Theme.border
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 0
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.margins: 18
+                spacing: 10
+
+                Label {
+                    text: "确认移除任务？"
+                    font.pixelSize: 15
+                    font.bold: true
+                    color: Theme.textPrimary
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: deleteConfirmDialog.targetName.length > 0
+                          ? deleteConfirmDialog.targetName
+                          : deleteConfirmDialog.targetGid
+                    font.pixelSize: 12
+                    color: Theme.textSecondary
+                    wrapMode: Text.WrapAnywhere
+                    maximumLineCount: 2
+                    elide: Text.ElideMiddle
+                }
+
+                CheckBox {
+                    id: deleteFilesCheck
+                    visible: appController.activeNodeId === "local"
+                    checked: false
+                    text: "同时删除本地已下载的文件"
+                    spacing: 8
+                    padding: 0
+                    indicator: Rectangle {
+                        implicitWidth: 16
+                        implicitHeight: 16
+                        y: (deleteFilesCheck.height - height) / 2
+                        radius: 4
+                        color: deleteFilesCheck.checked ? Theme.error : Theme.surface
+                        border.width: 1
+                        border.color: deleteFilesCheck.checked ? Theme.error : Theme.border
+                        Label {
+                            anchors.centerIn: parent
+                            visible: deleteFilesCheck.checked
+                            text: "✓"
+                            font.pixelSize: 11
+                            font.bold: true
+                            color: Theme.textOnPrimary
+                        }
+                    }
+                    contentItem: Label {
+                        leftPadding: deleteFilesCheck.indicator.width + deleteFilesCheck.spacing
+                        text: deleteFilesCheck.text
+                        font.pixelSize: 12
+                        color: deleteFilesCheck.checked ? Theme.error : Theme.textPrimary
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: Theme.border
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.margins: 14
+                spacing: 10
+
+                Item { Layout.fillWidth: true }
+
+                Button {
+                    id: cancelDelBtn
+                    implicitHeight: 34
+                    implicitWidth: 80
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: cancelDelBtn.hovered ? Theme.surfaceHover : "transparent"
+                        border.width: 1
+                        border.color: Theme.border
+                    }
+                    contentItem: Label {
+                        text: "取消"
+                        font.pixelSize: 13
+                        color: Theme.textPrimary
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: deleteConfirmDialog.close()
+                }
+
+                Button {
+                    id: confirmDelBtn
+                    implicitHeight: 34
+                    leftPadding: 14
+                    rightPadding: 14
+                    background: Rectangle {
+                        radius: Theme.radiusControl
+                        color: confirmDelBtn.hovered ? Qt.darker(Theme.error, 1.1) : Theme.error
+                    }
+                    contentItem: Label {
+                        text: deleteFilesCheck.checked ? "移除并删文件" : "确认移除"
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                        color: Theme.textOnPrimary
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: {
+                        var gidToRemove = deleteConfirmDialog.targetGid
+                        appController.removeTask(gidToRemove, deleteConfirmDialog.targetStatus, deleteFilesCheck.checked)
+                        if (window.selectedGid === gidToRemove && mobileInspectorSheet.opened) {
+                            mobileInspectorSheet.close()
+                        }
+                        deleteConfirmDialog.close()
+                    }
+                }
+            }
         }
     }
 
@@ -1205,11 +1629,17 @@ ApplicationWindow {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         function openWithCurrent() {
-            remoteUrlInput.text = appController.activeNodeId === "remote"
+            remoteUrlInput.text = appController.activeNodeId !== "local"
                     ? appController.rpcUrl
-                    : "http://192.168.1.100:6800/jsonrpc"
-            remoteSecretInput.text = ""
+                    : appController.remoteRpcUrl
+            remoteSecretInput.text = appController.remoteRpcSecret
             open()
+        }
+
+        function connectRemote() {
+            if (remoteUrlInput.text.trim().length === 0) return
+            appController.switchToRemoteNode(remoteUrlInput.text.trim(), remoteSecretInput.text.trim())
+            remoteNodeDialog.close()
         }
 
         Overlay.modal: Rectangle {
@@ -1241,12 +1671,13 @@ ApplicationWindow {
                 }
 
                 Button {
+                    id: closeRemoteBtn
                     implicitWidth: 28
                     implicitHeight: 28
                     padding: 0
                     background: Rectangle {
                         radius: Theme.radiusControl
-                        color: parent.hovered ? Theme.surfaceHover : "transparent"
+                        color: closeRemoteBtn.hovered ? Theme.surfaceHover : "transparent"
                     }
                     contentItem: Label {
                         text: "✕"
@@ -1261,7 +1692,7 @@ ApplicationWindow {
 
             Rectangle {
                 Layout.fillWidth: true
-                height: 1
+                Layout.preferredHeight: 1
                 color: Theme.border
             }
 
@@ -1271,7 +1702,6 @@ ApplicationWindow {
                 Layout.margins: 18
                 spacing: 14
 
-                // Quick switch to local
                 Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: 48
@@ -1294,6 +1724,7 @@ ApplicationWindow {
                         }
 
                         Button {
+                            id: switchLocalBtn
                             implicitHeight: 28
                             leftPadding: 10
                             rightPadding: 10
@@ -1302,7 +1733,7 @@ ApplicationWindow {
                                 radius: Theme.radiusControl
                                 color: appController.activeNodeId === "local"
                                        ? Theme.primarySubtle
-                                       : (parent.hovered ? Theme.surfaceHover : "transparent")
+                                       : (switchLocalBtn.hovered ? Theme.surfaceHover : "transparent")
                                 border.width: 1
                                 border.color: appController.activeNodeId === "local" ? Theme.primary : Theme.border
                             }
@@ -1344,6 +1775,7 @@ ApplicationWindow {
                         font.pixelSize: 13
                         leftPadding: 10
                         rightPadding: 10
+                        onAccepted: remoteNodeDialog.connectRemote()
 
                         background: Rectangle {
                             radius: Theme.radiusControl
@@ -1376,6 +1808,7 @@ ApplicationWindow {
                         font.pixelSize: 13
                         leftPadding: 10
                         rightPadding: 10
+                        onAccepted: remoteNodeDialog.connectRemote()
 
                         background: Rectangle {
                             radius: Theme.radiusControl
@@ -1389,7 +1822,7 @@ ApplicationWindow {
 
             Rectangle {
                 Layout.fillWidth: true
-                height: 1
+                Layout.preferredHeight: 1
                 color: Theme.border
             }
 
@@ -1403,12 +1836,13 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
 
                 Button {
+                    id: cancelRemoteBtn
                     implicitHeight: 36
                     implicitWidth: 84
 
                     background: Rectangle {
                         radius: Theme.radiusControl
-                        color: parent.hovered ? Theme.surfaceHover : "transparent"
+                        color: cancelRemoteBtn.hovered ? Theme.surfaceHover : "transparent"
                         border.width: 1
                         border.color: Theme.border
                     }
@@ -1425,15 +1859,16 @@ ApplicationWindow {
                 }
 
                 Button {
+                    id: connectRemoteBtn
                     implicitHeight: 36
                     implicitWidth: 118
                     enabled: remoteUrlInput.text.trim().length > 0
 
                     background: Rectangle {
                         radius: Theme.radiusControl
-                        color: !parent.enabled
+                        color: !connectRemoteBtn.enabled
                                ? Qt.alpha(Theme.primary, 0.4)
-                               : (parent.hovered ? Theme.primaryHover : Theme.primary)
+                               : (connectRemoteBtn.hovered ? Theme.primaryHover : Theme.primary)
                     }
 
                     contentItem: Label {
@@ -1445,10 +1880,7 @@ ApplicationWindow {
                         verticalAlignment: Text.AlignVCenter
                     }
 
-                    onClicked: {
-                        appController.switchToRemoteNode(remoteUrlInput.text.trim(), remoteSecretInput.text.trim())
-                        remoteNodeDialog.close()
-                    }
+                    onClicked: remoteNodeDialog.connectRemote()
                 }
             }
         }
@@ -1459,10 +1891,11 @@ ApplicationWindow {
     }
 
     // =========================================================================
-    // SUBTLE TOAST BANNER
+    // SUBTLE TOAST BANNER (on Overlay.overlay so it always renders above Dialogs)
     // =========================================================================
     Rectangle {
         id: toastBanner
+        parent: Overlay.overlay
         property string message: ""
 
         function show(msg) {
@@ -1471,16 +1904,16 @@ ApplicationWindow {
             toastTimer.restart()
         }
 
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
+        anchors.bottom: parent ? parent.bottom : undefined
         anchors.bottomMargin: window.isMobile ? 72 : 24
-        z: 100
+        z: 9999
         visible: opacity > 0.01
         opacity: 0
         implicitWidth: Math.min(window.width - 40, toastLabel.implicitWidth + 32)
         implicitHeight: 38
         radius: Theme.radiusPill
-        color: Theme.darkMode ? "#262D3F" : "#1E293B"
+        color: Theme.tooltipBg
         border.width: 1
         border.color: Qt.alpha("#FFFFFF", 0.12)
 
@@ -1493,7 +1926,7 @@ ApplicationWindow {
             text: toastBanner.message
             font.pixelSize: 12
             font.weight: Font.Medium
-            color: "#F8FAFC"
+            color: Theme.tooltipText
             elide: Text.ElideRight
             horizontalAlignment: Text.AlignHCenter
         }

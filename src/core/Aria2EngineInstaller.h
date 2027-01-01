@@ -1,8 +1,10 @@
 #pragma once
 
-#include <QObject>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QObject>
 #include <QString>
+#include <QStringList>
 
 #if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS)
 #include <QProcess>
@@ -12,12 +14,15 @@ class Aria2EngineInstaller : public QObject {
     Q_OBJECT
 public:
     explicit Aria2EngineInstaller(QObject *parent = nullptr);
+    ~Aria2EngineInstaller() override;
 
     bool isInstalling() const { return m_installing; }
     static QString managedBinaryPath();
     static QString bundledBinaryPath();
+    static QStringList bundledBinaryPaths();
     static QStringList candidateBinaryPaths();
 
+    void setNetworkProxy(const QNetworkProxy &proxy);
     void install();
 
 signals:

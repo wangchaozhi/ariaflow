@@ -1,10 +1,23 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(AriaFlow VERSION 0.1.0 LANGUAGES CXX)
+if(APPLE AND NOT IOS)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS deployment version")
+endif()
+
+set(ARIAFLOW_VERSION "0.1.0" CACHE STRING "Application version (MAJOR.MINOR.PATCH)")
+if(NOT ARIAFLOW_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "ARIAFLOW_VERSION must match MAJOR.MINOR.PATCH, got: '${ARIAFLOW_VERSION}'")
+endif()
+
+project(AriaFlow VERSION ${ARIAFLOW_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS
     Core
@@ -18,7 +31,12 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
     Sql
 )
 
-find_package(LibtorrentRasterbar CONFIG QUIET)
+option(ARIAFLOW_REQUIRE_LIBTORRENT "Fail configure if libtorrent-rasterbar is not found" OFF)
+if(ARIAFLOW_REQUIRE_LIBTORRENT)
+    find_package(LibtorrentRasterbar CONFIG REQUIRED)
+else()
+    find_package(LibtorrentRasterbar CONFIG QUIET)
+endif()
 
 qt_standard_project_setup(REQUIRES 6.5)
 
@@ -31,7 +49,18 @@ set(APP_PLATFORM_SOURCES)
 if(APPLE AND NOT IOS)
     list(APPEND APP_PLATFORM_SOURCES ${APP_ICON_MACOS})
 elseif(WIN32)
-    list(APPEND APP_PLATFORM_SOURCES resources/windows/ariaflow.rc)
+    set(ARIAFLOW_WIN_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/AriaFlow.ico")
+    set(ARIAFLOW_WIN_MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resources/windows/ariaflow.manifest")
+    set(ARIAFLOW_WIN_RC "${CMAKE_CURRENT_BINARY_DIR}/ariaflow.rc")
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/windows/ariaflow.rc.in"
+        "${ARIAFLOW_WIN_RC}"
+        @ONLY
+    )
+    set_source_files_properties("${ARIAFLOW_WIN_RC}" PROPERTIES
+        OBJECT_DEPENDS "${ARIAFLOW_WIN_ICON_PATH};${ARIAFLOW_WIN_MANIFEST_PATH}"
+    )
+    list(APPEND APP_PLATFORM_SOURCES "${ARIAFLOW_WIN_RC}")
 endif()
 
 qt_add_executable(AriaFlow
@@ -88,7 +117,8 @@ set_target_properties(AriaFlow PROPERTIES
     MACOSX_BUNDLE_ICON_FILE "AriaFlow.icns"
     MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.wangchaozhi.ariaflow"
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
-    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/resources/macos/Info.plist.in"
     WIN32_EXECUTABLE TRUE
 )
 
@@ -99,6 +129,10 @@ endif()
 
 target_include_directories(AriaFlow PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_compile_definitions(AriaFlow PRIVATE
+    ARIAFLOW_VERSION="${PROJECT_VERSION}"
 )
 
 target_link_libraries(AriaFlow PRIVATE
@@ -127,6 +161,18 @@ if(LibtorrentRasterbar_FOUND)
     target_compile_definitions(AriaFlow PRIVATE ARIAFLOW_HAS_LIBTORRENT=1)
 else()
     message(STATUS "AriaFlow: libtorrent-rasterbar not found, using aria2-only mode")
+endif()
+
+include(GNUInstallDirs)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+    install(TARGETS AriaFlow RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/linux/ariaflow.desktop"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+    )
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/appicon.png"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps"
+        RENAME "ariaflow.png"
+    )
 endif()
 
 option(ARIAFLOW_BUILD_TESTS "Build unit tests" ON)

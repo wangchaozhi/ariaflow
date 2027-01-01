@@ -18,10 +18,13 @@ Rectangle {
     property real progress: 0
     property string taskDir: ""
     property string primaryFilePath: ""
+    property string errorMessage: ""
     property bool isSelected: false
 
     signal selected(string gid)
+    signal removeRequested(string gid, string taskName, string status)
 
+    clip: true
     implicitHeight: contentColumn.implicitHeight + 28
     radius: Theme.radiusCard
     color: isSelected
@@ -52,7 +55,7 @@ Rectangle {
         // Top row: protocol badge + task name + action buttons
         RowLayout {
             Layout.fillWidth: true
-            spacing: 10
+            spacing: 8
 
             // Protocol badge
             Rectangle {
@@ -76,6 +79,7 @@ Rectangle {
             // Task name
             Label {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 40
                 text: root.taskName || "未命名任务"
                 font.pixelSize: 14
                 font.weight: Font.DemiBold
@@ -101,27 +105,33 @@ Rectangle {
                 }
             }
 
-            // Open folder button (for completed tasks)
+            // Open folder button (local node tasks with a directory)
             Button {
-                visible: root.status === "complete" && (root.taskDir.length > 0 || root.primaryFilePath.length > 0)
+                id: openFolderBtn
+                visible: appController.activeNodeId === "local"
+                         && root.status === "complete"
+                         && (root.taskDir.length > 0 || root.primaryFilePath.length > 0)
                 implicitWidth: 30
                 implicitHeight: 30
                 padding: 0
                 ToolTip.visible: hovered
-                ToolTip.text: "在访达中显示文件"
+                ToolTip.delay: 400
+                ToolTip.text: Theme.revealLabel()
 
                 background: Rectangle {
                     radius: Theme.radiusControl
-                    color: parent.down
+                    color: openFolderBtn.down
                            ? Qt.alpha(Theme.success, 0.22)
-                           : (parent.hovered ? Qt.alpha(Theme.success, 0.14) : "transparent")
+                           : (openFolderBtn.hovered ? Qt.alpha(Theme.success, 0.14) : "transparent")
                     border.width: 1
-                    border.color: parent.hovered ? Qt.alpha(Theme.success, 0.45) : Theme.border
+                    border.color: openFolderBtn.hovered ? Qt.alpha(Theme.success, 0.45) : Theme.border
                 }
 
                 contentItem: Label {
-                    text: "📁"
-                    font.pixelSize: 13
+                    text: "↗"
+                    font.pixelSize: 14
+                    font.bold: true
+                    color: Theme.success
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -129,28 +139,34 @@ Rectangle {
                 onClicked: appController.openTaskLocation(root.taskDir, root.primaryFilePath)
             }
 
-            // Pause / Resume toggle button (hidden when complete/removed)
+            // Pause / Resume / Retry toggle button
             Button {
+                id: toggleBtn
                 visible: root.status !== "complete" && root.status !== "removed"
                 implicitWidth: 30
                 implicitHeight: 30
                 padding: 0
                 ToolTip.visible: hovered
-                ToolTip.text: (root.status === "active" || root.status === "waiting") ? "暂停任务" : "继续下载"
+                ToolTip.delay: 400
+                ToolTip.text: root.status === "error"
+                              ? "重试下载"
+                              : ((root.status === "active" || root.status === "waiting") ? "暂停任务" : "继续下载")
 
                 background: Rectangle {
                     radius: Theme.radiusControl
-                    color: parent.down
+                    color: toggleBtn.down
                            ? Qt.alpha(Theme.primary, 0.22)
-                           : (parent.hovered ? Qt.alpha(Theme.primary, 0.12) : "transparent")
+                           : (toggleBtn.hovered ? Qt.alpha(Theme.primary, 0.12) : "transparent")
                     border.width: 1
-                    border.color: parent.hovered ? Qt.alpha(Theme.primary, 0.35) : Theme.border
+                    border.color: toggleBtn.hovered ? Qt.alpha(Theme.primary, 0.35) : Theme.border
                 }
 
                 contentItem: Label {
-                    text: (root.status === "active" || root.status === "waiting") ? "⏸" : "▶"
+                    text: root.status === "error"
+                          ? "↻"
+                          : ((root.status === "active" || root.status === "waiting") ? "⏸" : "▶")
                     font.pixelSize: 12
-                    color: Theme.textPrimary
+                    color: root.status === "error" ? Theme.warning : Theme.textPrimary
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -160,39 +176,41 @@ Rectangle {
 
             // Remove button
             Button {
+                id: removeBtn
                 implicitWidth: 30
                 implicitHeight: 30
                 padding: 0
                 ToolTip.visible: hovered
+                ToolTip.delay: 400
                 ToolTip.text: "移除任务"
 
                 background: Rectangle {
                     radius: Theme.radiusControl
-                    color: parent.down
+                    color: removeBtn.down
                            ? Qt.alpha(Theme.error, 0.22)
-                           : (parent.hovered ? Qt.alpha(Theme.error, 0.12) : "transparent")
+                           : (removeBtn.hovered ? Qt.alpha(Theme.error, 0.12) : "transparent")
                     border.width: 1
-                    border.color: parent.hovered ? Qt.alpha(Theme.error, 0.4) : Theme.border
+                    border.color: removeBtn.hovered ? Qt.alpha(Theme.error, 0.4) : Theme.border
                 }
 
                 contentItem: Label {
                     text: "✕"
                     font.pixelSize: 12
-                    color: parent.hovered ? Theme.error : Theme.textSecondary
+                    color: removeBtn.hovered ? Theme.error : Theme.textSecondary
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
 
-                onClicked: appController.removeTask(root.gid, root.status)
+                onClicked: root.removeRequested(root.gid, root.taskName, root.status)
             }
         }
 
         // Progress bar
         Rectangle {
             Layout.fillWidth: true
-            height: 6
+            Layout.preferredHeight: 6
             radius: 3
-            color: Theme.darkMode ? "#262C3A" : "#E5EAF2"
+            color: Theme.progressTrack
             clip: true
 
             Rectangle {
@@ -200,26 +218,35 @@ Rectangle {
                 height: parent.height
                 radius: 3
                 color: Theme.statusColor(root.status)
-
-                Behavior on width {
-                    NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
-                }
             }
+        }
+
+        // Inline error preview on errored tasks
+        Label {
+            Layout.fillWidth: true
+            visible: root.status === "error" && root.errorMessage.length > 0
+            text: root.errorMessage
+            font.pixelSize: 11
+            color: Theme.error
+            elide: Text.ElideRight
+            maximumLineCount: 1
         }
 
         // Bottom metrics row
         RowLayout {
             Layout.fillWidth: true
-            spacing: 12
+            spacing: 10
 
             Label {
                 text: appController.formatBytes(root.completedLength) + " / " + appController.formatBytes(root.totalLength)
                 font.pixelSize: 12
                 color: Theme.textSecondary
+                elide: Text.ElideRight
+                Layout.maximumWidth: root.width * 0.52
             }
 
             Label {
-                text: Math.round(root.progress * 100) + "%"
+                text: Theme.formatPercent(root.progress, root.status)
                 font.pixelSize: 12
                 font.weight: Font.Medium
                 color: Theme.statusColor(root.status)
@@ -228,7 +255,7 @@ Rectangle {
             Item { Layout.fillWidth: true }
 
             Label {
-                visible: root.status === "active" && root.connections > 0
+                visible: root.status === "active" && root.connections > 0 && root.width >= 380
                 text: root.connections + " 连接"
                 font.pixelSize: 12
                 color: Theme.textSecondary
@@ -243,7 +270,7 @@ Rectangle {
             }
 
             Label {
-                visible: root.status === "active" && root.uploadSpeed > 0
+                visible: root.status === "active" && root.uploadSpeed > 0 && root.width >= 440
                 text: "↑ " + appController.formatSpeed(root.uploadSpeed)
                 font.pixelSize: 12
                 color: Theme.success

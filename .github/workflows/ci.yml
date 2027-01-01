@@ -17,33 +17,70 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-22.04
+            qt_arch: linux_gcc_64
+          - os: macos-15
+            qt_arch: clang_64
+          - os: windows-2022
+            qt_arch: win64_msvc2022_64
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup MSVC environment (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Install build dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libgl1-mesa-dev libxkbcommon-dev
+          sudo apt-get install -y \
+            ninja-build \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libxkbcommon-dev \
+            libxcb-cursor0 \
+            libtorrent-rasterbar-dev
 
       - name: Install build dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install ninja
+        run: brew install ninja libtorrent-rasterbar
+
+      - name: Install build dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ninja -y
 
       - name: Install Qt 6
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.9.*'
           target: 'desktop'
+          arch: ${{ matrix.qt_arch }}
           cache: true
 
-      - name: Configure CMake
+      - name: Configure CMake (Unix)
+        if: runner.os != 'Windows'
         run: |
+          EXTRA_PREFIX=""
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            EXTRA_PREFIX=";${HOMEBREW_PREFIX:-/opt/homebrew}/opt/libtorrent-rasterbar;${HOMEBREW_PREFIX:-/opt/homebrew}"
+          fi
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR}${EXTRA_PREFIX}" \
+            -DARIAFLOW_REQUIRE_LIBTORRENT=ON \
+            -DARIAFLOW_BUILD_TESTS=ON
+
+      - name: Configure CMake (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
             -DARIAFLOW_BUILD_TESTS=ON
 
       - name: Build
@@ -53,3 +90,27 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build --output-on-failure
+
+      - name: Run headless app smoke test (macOS)
+        if: runner.os == 'macOS'
+        env:
+          QT_QPA_PLATFORM: offscreen
+          ARIAFLOW_SMOKE_TEST: "1"
+        run: ./build/AriaFlow.app/Contents/MacOS/AriaFlow
+
+      - name: Run headless app smoke test (Linux)
+        if: runner.os == 'Linux'
+        env:
+          QT_QPA_PLATFORM: offscreen
+          ARIAFLOW_SMOKE_TEST: "1"
+        run: ./build/ariaflow
+
+      - name: Run headless app smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          ARIAFLOW_SMOKE_TEST: "1"
+        run: |
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          & .\build\ariaflow.exe

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=AriaFlow
+GenericName=Download Manager
+Comment=Cross-platform dual-engine download manager (aria2 + libtorrent)
+Exec=ariaflow %U
+Icon=ariaflow
+Categories=Network;FileTransfer;P2P;Qt;
+Terminal=false
+StartupNotify=true
+StartupWMClass=AriaFlow
+MimeType=application/x-bittorrent;x-scheme-handler/magnet;
