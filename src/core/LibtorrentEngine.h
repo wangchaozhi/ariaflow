@@ -34,6 +34,7 @@ public:
     void pauseAll();
     void resumeAll();
     void selectFiles(const QString &gid, const QList<int> &selectedIndices1Based);
+    void restoreSavedTasks();
 
     QList<DownloadTask> pollTasks(qint64 &outDownSpeed, qint64 &outUpSpeed);
 

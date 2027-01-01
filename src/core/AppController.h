@@ -8,8 +8,10 @@
 #include "Aria2ProcessManager.h"
 #include "Aria2RpcClient.h"
 #include "BtTrackerManager.h"
+#include "HistoryDatabase.h"
 #include "LibtorrentEngine.h"
 #include "TaskListModel.h"
+#include <QSet>
 
 class AppController : public QObject {
     Q_OBJECT
@@ -105,6 +107,7 @@ private:
     void resolveAndApplyProxy(bool notifyUser);
     void loadPreviewFromBytes(const QByteArray &torrentBytes);
     void syncMergedTasks();
+    void recordCompletedTasks(const QList<DownloadTask> &tasks, const QString &engine);
     bool useLocalLibtorrent() const;
     TaskListModel m_taskModel;
     Aria2RpcClient m_rpc;
@@ -112,10 +115,13 @@ private:
     Aria2EngineInstaller m_installer;
     BtTrackerManager m_trackerManager;
     LibtorrentEngine m_libtorrent;
+    HistoryDatabase m_historyDb;
     QTimer m_pollTimer;
 
     QList<DownloadTask> m_aria2Tasks;
     QList<DownloadTask> m_libtorrentTasks;
+    QList<DownloadTask> m_historyTasks;
+    QSet<QString> m_recordedCompletedGids;
     qint64 m_aria2DownSpeed = 0;
     qint64 m_aria2UpSpeed = 0;
     qint64 m_ltDownSpeed = 0;

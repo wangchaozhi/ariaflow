@@ -42,6 +42,9 @@ AppController::AppController(QObject *parent)
 
     connect(&m_rpc, &Aria2RpcClient::tasksUpdated, this, [this](const QList<DownloadTask> &tasks) {
         m_aria2Tasks = tasks;
+        if (m_activeNodeId == QStringLiteral("local")) {
+            recordCompletedTasks(m_aria2Tasks, QStringLiteral("aria2"));
+        }
         syncMergedTasks();
     });
 
@@ -106,6 +109,7 @@ AppController::AppController(QObject *parent)
         m_rpc.refreshAll();
         if (m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable()) {
             m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
+            recordCompletedTasks(m_libtorrentTasks, QStringLiteral("libtorrent"));
             m_globalDownSpeed = m_aria2DownSpeed + m_ltDownSpeed;
             m_globalUpSpeed = m_aria2UpSpeed + m_ltUpSpeed;
             emit speedChanged();
@@ -147,19 +151,65 @@ bool AppController::useLocalLibtorrent() const {
         && m_btEngine == QStringLiteral("libtorrent");
 }
 
+void AppController::recordCompletedTasks(const QList<DownloadTask> &tasks, const QString &engine) {
+    if (!m_historyDb.isOpen()) {
+        return;
+    }
+    bool changed = false;
+    for (const DownloadTask &t : tasks) {
+        if (t.status == QStringLiteral("complete") && !t.gid.isEmpty() && !m_recordedCompletedGids.contains(t.gid)) {
+            if (m_historyDb.upsertCompletedTask(t, engine)) {
+                m_recordedCompletedGids.insert(t.gid);
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        m_historyTasks = m_historyDb.loadAllCompleted();
+    }
+}
+
 void AppController::syncMergedTasks() {
     QList<DownloadTask> combined;
+    QSet<QString> seenGids;
     if (m_activeNodeId == QStringLiteral("local") && LibtorrentEngine::isAvailable()) {
-        combined.append(m_libtorrentTasks);
+        for (const DownloadTask &t : m_libtorrentTasks) {
+            combined.append(t);
+            seenGids.insert(t.gid);
+        }
     }
-    combined.append(m_aria2Tasks);
+    for (const DownloadTask &t : m_aria2Tasks) {
+        if (!seenGids.contains(t.gid)) {
+            combined.append(t);
+            seenGids.insert(t.gid);
+        }
+    }
+    if (m_activeNodeId == QStringLiteral("local")) {
+        for (const DownloadTask &h : m_historyTasks) {
+            if (!seenGids.contains(h.gid)) {
+                combined.append(h);
+                seenGids.insert(h.gid);
+            }
+        }
+    }
     m_taskModel.setAllTasks(combined);
 }
 
 void AppController::initialize() {
     resolveAndApplyProxy(false);
+    if (m_historyDb.open()) {
+        m_historyTasks = m_historyDb.loadAllCompleted();
+        for (const DownloadTask &h : m_historyTasks) {
+            m_recordedCompletedGids.insert(h.gid);
+        }
+    }
+    if (LibtorrentEngine::isAvailable()) {
+        m_libtorrent.restoreSavedTasks();
+        m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
+    }
     m_processManager.startLocalDaemon(6800, QString(), m_effectiveProxyUrl, m_trackerManager.cachedOrDefaultTrackers());
     switchToLocalNode();
+    syncMergedTasks();
     m_trackerManager.fetchLatestTrackers();
     m_pollTimer.start();
 }
@@ -449,6 +499,11 @@ void AppController::toggleTask(const QString &gid, const QString &status) {
 }
 
 void AppController::removeTask(const QString &gid, const QString &status) {
+    if (m_historyDb.isOpen()) {
+        m_historyDb.removeByGid(gid);
+        m_recordedCompletedGids.remove(gid);
+        m_historyTasks = m_historyDb.loadAllCompleted();
+    }
     if (LibtorrentEngine::isLibtorrentGid(gid)) {
         m_libtorrent.removeTask(gid);
         m_libtorrentTasks = m_libtorrent.pollTasks(m_ltDownSpeed, m_ltUpSpeed);
@@ -458,6 +513,7 @@ void AppController::removeTask(const QString &gid, const QString &status) {
     }
     const bool stopped = (status == QStringLiteral("complete") || status == QStringLiteral("error") || status == QStringLiteral("removed"));
     m_rpc.remove(gid, stopped);
+    syncMergedTasks();
     emit toastMessage(QStringLiteral("已移除任务"));
 }
 

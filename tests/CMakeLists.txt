@@ -1,4 +1,4 @@
-find_package(Qt6 REQUIRED COMPONENTS Test Network)
+find_package(Qt6 REQUIRED COMPONENTS Test Network Sql)
 
 add_executable(ariaflow_tests
     test_task_model.cpp
@@ -60,6 +60,26 @@ target_link_libraries(ariaflow_torrent_tests PRIVATE
 )
 
 add_test(NAME TorrentParserTests COMMAND ariaflow_torrent_tests)
+
+add_executable(ariaflow_history_tests
+    test_history_database.cpp
+    ../src/core/DownloadTask.h
+    ../src/core/HistoryDatabase.h
+    ../src/core/HistoryDatabase.cpp
+)
+
+target_include_directories(ariaflow_history_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core
+)
+
+target_link_libraries(ariaflow_history_tests PRIVATE
+    Qt6::Test
+    Qt6::Core
+    Qt6::Sql
+)
+
+add_test(NAME HistoryDatabaseTests COMMAND ariaflow_history_tests)
 
 if(LibtorrentRasterbar_FOUND)
     add_executable(ariaflow_libtorrent_tests

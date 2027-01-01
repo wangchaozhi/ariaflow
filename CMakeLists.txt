@@ -15,6 +15,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
     QuickDialogs2
     QuickLayouts
     Network
+    Sql
 )
 
 find_package(LibtorrentRasterbar CONFIG QUIET)
@@ -40,6 +41,8 @@ qt_add_executable(AriaFlow
     src/core/TorrentParser.cpp
     src/core/LibtorrentEngine.h
     src/core/LibtorrentEngine.cpp
+    src/core/HistoryDatabase.h
+    src/core/HistoryDatabase.cpp
     src/core/SystemProxyHelper.h
     src/core/SystemProxyHelper.cpp
     src/core/Aria2RpcClient.h
@@ -102,6 +105,7 @@ target_link_libraries(AriaFlow PRIVATE
     Qt6::QuickDialogs2
     Qt6::QuickLayouts
     Qt6::Network
+    Qt6::Sql
 )
 
 if(LibtorrentRasterbar_FOUND)

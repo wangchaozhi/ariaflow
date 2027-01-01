@@ -3,6 +3,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSet>
 #include <QStandardPaths>
 
@@ -48,6 +51,92 @@ struct LibtorrentEngine::Impl {
             }
         }
         return {};
+    }
+
+    static QString resumeDir() {
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+                            + QStringLiteral("/lt_resume");
+        QDir().mkpath(dir);
+        return dir;
+    }
+
+    static QString hashPartFromGid(const QString &gid) {
+        return gid.startsWith(QStringLiteral("lt:")) ? gid.mid(3) : gid;
+    }
+
+    static void saveTaskMeta(const QString &gid,
+                             const QString &saveDir,
+                             const QList<int> &selectedIndices,
+                             const QStringList &trackers,
+                             const QString &magnetUri,
+                             bool paused,
+                             const QByteArray &torrentBytes = QByteArray()) {
+        const QString hash = hashPartFromGid(gid);
+        if (hash.isEmpty()) return;
+        const QString dir = resumeDir();
+        if (!torrentBytes.isEmpty()) {
+            QFile tf(dir + QLatin1Char('/') + hash + QStringLiteral(".torrent"));
+            if (tf.open(QIODevice::WriteOnly)) {
+                tf.write(torrentBytes);
+            }
+        }
+        QJsonObject obj;
+        obj.insert(QStringLiteral("saveDir"), saveDir);
+        obj.insert(QStringLiteral("paused"), paused);
+        if (!magnetUri.isEmpty()) {
+            obj.insert(QStringLiteral("magnetUri"), magnetUri);
+        }
+        QJsonArray idxArr;
+        for (int idx : selectedIndices) {
+            idxArr.append(idx);
+        }
+        obj.insert(QStringLiteral("selectedIndices"), idxArr);
+        QJsonArray trArr;
+        for (const QString &tr : trackers) {
+            trArr.append(tr);
+        }
+        obj.insert(QStringLiteral("trackers"), trArr);
+
+        QFile jf(dir + QLatin1Char('/') + hash + QStringLiteral(".json"));
+        if (jf.open(QIODevice::WriteOnly)) {
+            jf.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+        }
+    }
+
+    static void updateTaskMetaPaused(const QString &gid, bool paused) {
+        const QString path = resumeDir() + QLatin1Char('/') + hashPartFromGid(gid) + QStringLiteral(".json");
+        QFile jf(path);
+        if (!jf.open(QIODevice::ReadOnly)) return;
+        QJsonObject obj = QJsonDocument::fromJson(jf.readAll()).object();
+        jf.close();
+        obj.insert(QStringLiteral("paused"), paused);
+        if (jf.open(QIODevice::WriteOnly)) {
+            jf.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+        }
+    }
+
+    static void updateTaskMetaSelected(const QString &gid, const QList<int> &selectedIndices) {
+        const QString path = resumeDir() + QLatin1Char('/') + hashPartFromGid(gid) + QStringLiteral(".json");
+        QFile jf(path);
+        if (!jf.open(QIODevice::ReadOnly)) return;
+        QJsonObject obj = QJsonDocument::fromJson(jf.readAll()).object();
+        jf.close();
+        QJsonArray idxArr;
+        for (int idx : selectedIndices) {
+            idxArr.append(idx);
+        }
+        obj.insert(QStringLiteral("selectedIndices"), idxArr);
+        if (jf.open(QIODevice::WriteOnly)) {
+            jf.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+        }
+    }
+
+    static void deleteTaskMeta(const QString &gid) {
+        const QString hash = hashPartFromGid(gid);
+        if (hash.isEmpty()) return;
+        const QString dir = resumeDir();
+        QFile::remove(dir + QLatin1Char('/') + hash + QStringLiteral(".json"));
+        QFile::remove(dir + QLatin1Char('/') + hash + QStringLiteral(".torrent"));
     }
 #endif
 };
@@ -167,9 +256,11 @@ bool LibtorrentEngine::addTorrentBytes(const QByteArray &torrentBytes,
             }
         }
 
-        m_impl->removingGids.remove(Impl::hashToGid(ti->info_hashes()));
-        m_impl->pausedGids.remove(Impl::hashToGid(ti->info_hashes()));
+        const QString gid = Impl::hashToGid(ti->info_hashes());
+        m_impl->removingGids.remove(gid);
+        m_impl->pausedGids.remove(gid);
         m_impl->session->add_torrent(std::move(params));
+        Impl::saveTaskMeta(gid, saveDir, selectedIndices1Based, extraTrackers, QString(), false, torrentBytes);
         return true;
     } catch (const std::exception &e) {
         errorOut = QString::fromUtf8(e.what());
@@ -209,9 +300,11 @@ bool LibtorrentEngine::addMagnetUri(const QString &magnetUri,
                 params.trackers.push_back(cleaned.toStdString());
             }
         }
-        m_impl->removingGids.remove(Impl::hashToGid(params.info_hashes));
-        m_impl->pausedGids.remove(Impl::hashToGid(params.info_hashes));
+        const QString gid = Impl::hashToGid(params.info_hashes);
+        m_impl->removingGids.remove(gid);
+        m_impl->pausedGids.remove(gid);
         m_impl->session->add_torrent(std::move(params));
+        Impl::saveTaskMeta(gid, saveDir, {}, extraTrackers, magnetUri.trimmed(), false);
         return true;
     } catch (const std::exception &e) {
         errorOut = QString::fromUtf8(e.what());
@@ -229,6 +322,7 @@ bool LibtorrentEngine::addMagnetUri(const QString &magnetUri,
 void LibtorrentEngine::pauseTask(const QString &gid) {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
     m_impl->pausedGids.insert(gid);
+    Impl::updateTaskMetaPaused(gid, true);
     lt::torrent_handle h = m_impl->findHandle(gid);
     if (h.is_valid()) {
         h.unset_flags(lt::torrent_flags::auto_managed);
@@ -242,6 +336,7 @@ void LibtorrentEngine::pauseTask(const QString &gid) {
 void LibtorrentEngine::resumeTask(const QString &gid) {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
     m_impl->pausedGids.remove(gid);
+    Impl::updateTaskMetaPaused(gid, false);
     lt::torrent_handle h = m_impl->findHandle(gid);
     if (h.is_valid()) {
         h.unset_flags(lt::torrent_flags::paused);
@@ -259,6 +354,7 @@ void LibtorrentEngine::removeTask(const QString &gid) {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
     m_impl->removingGids.insert(gid);
     m_impl->pausedGids.remove(gid);
+    Impl::deleteTaskMeta(gid);
     lt::torrent_handle h = m_impl->findHandle(gid);
     if (h.is_valid() && m_impl->session) {
         m_impl->session->remove_torrent(h);
@@ -272,7 +368,9 @@ void LibtorrentEngine::pauseAll() {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
     if (!m_impl->session) return;
     for (lt::torrent_handle &h : m_impl->session->get_torrents()) {
-        m_impl->pausedGids.insert(Impl::hashToGid(h.info_hashes()));
+        const QString gid = Impl::hashToGid(h.info_hashes());
+        m_impl->pausedGids.insert(gid);
+        Impl::updateTaskMetaPaused(gid, true);
         h.unset_flags(lt::torrent_flags::auto_managed);
         h.pause();
     }
@@ -284,6 +382,8 @@ void LibtorrentEngine::resumeAll() {
     if (!m_impl->session) return;
     m_impl->pausedGids.clear();
     for (lt::torrent_handle &h : m_impl->session->get_torrents()) {
+        const QString gid = Impl::hashToGid(h.info_hashes());
+        Impl::updateTaskMetaPaused(gid, false);
         h.unset_flags(lt::torrent_flags::paused);
         h.set_flags(lt::torrent_flags::auto_managed);
         h.resume();
@@ -295,6 +395,7 @@ void LibtorrentEngine::resumeAll() {
 
 void LibtorrentEngine::selectFiles(const QString &gid, const QList<int> &selectedIndices1Based) {
 #ifdef ARIAFLOW_HAS_LIBTORRENT
+    Impl::updateTaskMetaSelected(gid, selectedIndices1Based);
     lt::torrent_handle h = m_impl->findHandle(gid);
     if (!h.is_valid()) return;
     auto ti = h.torrent_file();
@@ -314,6 +415,50 @@ void LibtorrentEngine::selectFiles(const QString &gid, const QList<int> &selecte
 #else
     Q_UNUSED(gid);
     Q_UNUSED(selectedIndices1Based);
+#endif
+}
+
+void LibtorrentEngine::restoreSavedTasks() {
+#ifdef ARIAFLOW_HAS_LIBTORRENT
+    if (!m_impl->session) return;
+    const QDir dir(Impl::resumeDir());
+    const QStringList jsonFiles = dir.entryList({QStringLiteral("*.json")}, QDir::Files);
+    for (const QString &fname : jsonFiles) {
+        QFile jf(dir.filePath(fname));
+        if (!jf.open(QIODevice::ReadOnly)) continue;
+        const QJsonObject obj = QJsonDocument::fromJson(jf.readAll()).object();
+        jf.close();
+
+        const QString saveDir = obj.value(QStringLiteral("saveDir")).toString();
+        const bool wasPaused = obj.value(QStringLiteral("paused")).toBool(false);
+        const QString magnetUri = obj.value(QStringLiteral("magnetUri")).toString();
+
+        QList<int> selectedIndices;
+        for (const QJsonValue &v : obj.value(QStringLiteral("selectedIndices")).toArray()) {
+            selectedIndices.append(v.toInt());
+        }
+        QStringList trackers;
+        for (const QJsonValue &v : obj.value(QStringLiteral("trackers")).toArray()) {
+            trackers.append(v.toString());
+        }
+
+        const QString base = QFileInfo(fname).completeBaseName();
+        const QString torrentPath = dir.filePath(base + QStringLiteral(".torrent"));
+        QString err;
+        bool added = false;
+        if (QFileInfo::exists(torrentPath)) {
+            QFile tf(torrentPath);
+            if (tf.open(QIODevice::ReadOnly)) {
+                added = addTorrentBytes(tf.readAll(), saveDir, selectedIndices, trackers, err);
+            }
+        } else if (!magnetUri.isEmpty()) {
+            added = addMagnetUri(magnetUri, saveDir, trackers, err);
+        }
+
+        if (added && wasPaused) {
+            pauseTask(QStringLiteral("lt:") + base);
+        }
+    }
 #endif
 }
 

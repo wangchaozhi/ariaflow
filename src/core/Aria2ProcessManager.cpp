@@ -59,12 +59,26 @@ bool Aria2ProcessManager::startLocalDaemon(int rpcPort,
     const QString defaultDir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + QStringLiteral("/AriaFlow");
     QDir().mkpath(defaultDir);
 
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    QDir().mkpath(dataDir);
+    const QString sessionPath = dataDir + QStringLiteral("/aria2.session");
+    if (!QFileInfo::exists(sessionPath)) {
+        QFile sessionFile(sessionPath);
+        if (sessionFile.open(QIODevice::WriteOnly)) {
+            sessionFile.close();
+        }
+    }
+
     QStringList args = {
         QStringLiteral("--enable-rpc=true"),
         QStringLiteral("--rpc-listen-all=false"),
         QStringLiteral("--rpc-allow-origin-all=true"),
         QStringLiteral("--rpc-listen-port=%1").arg(rpcPort),
         QStringLiteral("--dir=%1").arg(defaultDir),
+        QStringLiteral("--input-file=%1").arg(sessionPath),
+        QStringLiteral("--save-session=%1").arg(sessionPath),
+        QStringLiteral("--save-session-interval=30"),
+        QStringLiteral("--force-save=true"),
         QStringLiteral("--continue=true"),
         QStringLiteral("--max-concurrent-downloads=5"),
         QStringLiteral("--split=16"),
